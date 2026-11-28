@@ -24,4 +24,10 @@
 | Elastic Verified Inference on Qwen2.5-0.5B: A Cost-Frontier Study of Sparse SwiGLU Drafts | Measures whether sparse drafts can accelerate exact speculative generation on CPU. | [PDF](papers/elastic-verified-inference-on-qwen2.5-0.5b-a-cost-frontier-study-of-sparse-swiglu-drafts/elastic-verified-inference-on-qwen2.5-0.5b-a-cost-frontier-study-of-sparse-swiglu-drafts.pdf) · [LaTeX](papers/elastic-verified-inference-on-qwen2.5-0.5b-a-cost-frontier-study-of-sparse-swiglu-drafts/source) · [Related work](papers/elastic-verified-inference-on-qwen2.5-0.5b-a-cost-frontier-study-of-sparse-swiglu-drafts/notes/elastic-verified-inference-related-work-and-baseline-scope.md) |
 | Elastic Verified Inference: Systems and Reproducibility Report | Documents the verifier, cache handling, compute accounting, and experiments behind the sparse-draft study. | [PDF](reports/elastic-verified-inference-systems-and-reproducibility-report/elastic-verified-inference-systems-and-reproducibility-report.pdf) · [LaTeX](reports/elastic-verified-inference-systems-and-reproducibility-report/source) |
 
+## Machine learning for integer factorization
+
+| Work | Focus | Files |
+| --- | --- | --- |
+| Can a Neural Classifier Make Factoring Faster? Divisor Ranking, Search Budgets and Sieve Filters | Tests neural classifiers for divisor ranking, search-budget selection, and quadratic-sieve filtering against arithmetic baselines. | [PDF](papers/can-a-neural-classifier-make-factoring-faster-divisor-ranking-search-budgets-and-sieve-filters/can-a-neural-classifier-make-factoring-faster-divisor-ranking-search-budgets-and-sieve-filters.pdf) |
+
 To rebuild a typeset paper, run `latexmk -pdf main.tex` inside its `source` folder. For the systems report, run `latexmk -pdf systems.tex`.
