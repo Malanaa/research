@@ -1,0 +1,88 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Abdullah Imam},pdftitle={A Simple Contextual Correction to Neural Scaling},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.55em}
+\widowpenalty=8000
+\clubpenalty=8000
+
+\begin{document}
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.6em}\hrule height .65pt\vspace{.9em}
+{\LARGE\bfseries A Simple Contextual Correction to Neural Scaling\par}
+\vspace{.8em}
+{\large Syed Abdullah Imam\par}
+\vspace{.7em}\hrule height .65pt
+\end{center}
+
+\begin{abstract}
+I propose a small modification to a neural connection that combines ordinary scaling with a learned contextual correction. Each connection gains one scalar coefficient multiplying a fixed rational function of an activation and a corresponding context value. The correction vanishes when either input is zero or both inputs agree. Setting all correction coefficients to zero recovers the ordinary affine layer exactly. This note defines the rule, establishes elementary properties, and specifies a controlled evaluation. It reports no experiments. The research question is whether this particular feature transformation improves prediction or generalization enough to justify its additional parameters and computation.
+\end{abstract}
+
+\section{Proposed transition}
+
+Let $a_i$ be an activation and $c_i$ a context estimate of the same feature, expressed in the same coordinates and units. For a connection from input $i$ to output $j$, replace $m_{ij}=w_{ij}a_i$ with
+\begin{equation}
+m_{ij} = w_{ij}a_i + g_{ij}D_{\varepsilon}(a_i,c_i), \qquad D_{\varepsilon}(a,c) = \frac{ac(a-c)}{a^2+c^2+\varepsilon}, \qquad \varepsilon>0.
+\end{equation}
+
+Both $w_{ij}$ and $g_{ij}$ are learned by backpropagation. The rational shape is specified in advance. It is not an arbitrary function learned separately at each connection. The resulting layer, including its ordinary output bias, is
+\begin{equation}
+z=Wa+GD_{\varepsilon}(a,c)+b, \qquad W,G\in\mathbb{R}^{d_{\mathrm{out}}\times d_{\mathrm{in}}}.
+\end{equation}
+Here $D_{\varepsilon}$ acts coordinate by coordinate, with $W_{ji}=w_{ij}$ and $G_{ji}=g_{ij}$. Any subsequent activation function is applied identically in competing models. Context could be an average of corresponding features over other tokens, with attention supplying the averaging weights. That context mechanism must be specified and charged to the model budget. The first experiment instead supplies paired activation and context vectors directly to isolate the transition.
+
+The rule changes the effective gain according to both inputs. For the ideal case $\varepsilon=0$, $a=1$ and $w=g=1$, context values $0.5$, $1$ and $2$ produce messages $1.2$, $1$ and $0.6$. These are illustrative calculations, not experimental results. The transition remains deterministic for fixed inputs and parameters.
+
+\section{Properties and implementation}
+
+For every positive $\varepsilon$, direct substitution gives
+\begin{equation}
+D_{\varepsilon}(0,c) = D_{\varepsilon}(a,0) = D_{\varepsilon}(a,a) = 0, \qquad D_{\varepsilon}(c,a) = -D_{\varepsilon}(a,c).
+\end{equation}
+Consequently, $G=0$ exactly recovers $z=Wa+b$. Context alone cannot transmit information when $a=0$. The positive denominator makes the implemented feature smooth everywhere. Moreover,
+\begin{equation}
+\left|D_{\varepsilon}(a,c)\right| \leq \frac{|a-c|}{2}.
+\end{equation}
+This follows from $2|ac|\leq a^2+c^2\leq a^2+c^2+\varepsilon$. It bounds the feature relative to disagreement, but does not guarantee a stable full network because the learned matrices can amplify it.
+
+Define $D_0(0,0)=0$. The ideal feature is continuous and obeys $D_0(sa,sc)=sD_0(a,c)$ for real $s$, but is not differentiable at the origin. A fixed positive $\varepsilon$ removes that singularity while breaking exact homogeneity near zero. Neither the bias nor a general attention context generator inherits the ideal scaling property automatically.
+
+The layer is exactly an affine map on the expanded features $[a,D_{\varepsilon}(a,c)]$. Its proposed contribution is therefore a particular inductive bias. Compute the contextual feature once per input coordinate and use two dense matrix products. This adds $d_{\mathrm{out}}d_{\mathrm{in}}$ weights and approximately doubles dense multiply accumulates relative to $Wa+b$, before counting context construction and elementwise arithmetic. Initialize $G=0$ and use nontrivial context. If context is identically equal to the activation, the correction is identically zero. Use the direct fraction with float32 arithmetic for the initial implementation, rather than a ratio involving $c/a$.
+
+\section{Related work and scope of novelty}
+
+Contextual neural modulation already includes compact functions that combine a driving input and contextual input~\cite{kay}. Padé Activation Units learn rational activation functions~\cite{molina}. Rational ANOVA Networks additionally describe learned bivariate rational interactions and residual gating~\cite{zhang}. These establish substantial prior work around the proposal.
+
+The candidate contribution is the specific constrained correction above, with one additional coefficient per connection and a shared contextual feature. A targeted literature review did not establish priority for this exact expression. This note claims neither a new class of neural computation nor a demonstrated improvement over existing methods. Its usefulness must be established experimentally.
+
+\section{Evaluation protocol}
+
+Compare the proposed layer with the ordinary affine layer $Wa+b$ and with a context aware affine layer $Wa+Uc+b$. The second baseline receives the same inputs and has exactly the same number of weights. Include equally sized feature branches using $a\odot c$ and $a\odot \operatorname{sigmoid}(c)$, along with a conventional multilayer perceptron receiving concatenated inputs. Keep the surrounding activation and output head identical where applicable. Report exact parameter counts and measured time for all models.
+
+Begin with closed form ridge regression over each feature map to isolate representation from optimization. Then compare small neural models using the same feature maps. Use predefined tasks spanning linear prediction, contextual interactions and attenuation, including cases where the proposed constraints should be harmful. Do not generate the principal targets from the proposed feature. Evaluate independent test samples and predefined changes in input scale. Fit preprocessing only on training data and preserve comparable coordinates for activation and context. Give models the same validation and tuning budget, repeat seeds and retain negative outcomes.
+
+Report test error, variability across seeds, training time, inference latency, peak memory and numerical failures. Verify exact affine recovery, algebraic identities, gradients and vectorized execution before training. A positive result requires a useful accuracy and cost tradeoff against strong baselines with equal context access. A gain over the plain affine layer alone is insufficient evidence.
+
+{\small
+\setlength{\parskip}{0pt}
+\begin{thebibliography}{9}
+\setlength{\itemsep}{.18em}
+\setlength{\parsep}{0pt}
+\raggedright
+\bibitem{kay}
+Jim W. Kay and William A. Phillips. Contextual Modulation in Mammalian Neocortex is Asymmetric. \emph{Symmetry}, 12(5), 815, 2020. \href{https://doi.org/10.3390/sym12050815}{doi.org/10.3390/sym12050815}.
+
+\bibitem{molina}
+Alejandro Molina, Patrick Schramowski and Kristian Kersting. Padé Activation Units. \emph{ICLR}, 2020. \href{https://arxiv.org/abs/1907.06732}{arxiv.org/abs/1907.06732}.
+
+\bibitem{zhang}
+Jusheng Zhang, Ningyuan Liu, Qinhan Lyu, Jing Yang and Keze Wang. Rational ANOVA Networks. \emph{Preprint}, 2026. \href{https://arxiv.org/abs/2602.04006}{arxiv.org/abs/2602.04006}.
+\end{thebibliography}
+}
+\end{document}

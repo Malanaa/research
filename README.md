@@ -3,7 +3,7 @@
 
 | Work | Focus | Files |
 | --- | --- | --- |
-| A Simple Contextual Correction to Neural Scaling | Defines a contextual correction to an affine layer and proposes a test of when it helps. | [PDF](papers/a-simple-contextual-correction-to-neural-scaling/a-simple-contextual-correction-to-neural-scaling.pdf) · [Edition note](papers/a-simple-contextual-correction-to-neural-scaling/README.md) |
+| A Simple Contextual Correction to Neural Scaling | Defines a contextual correction to an affine layer and proposes a test of when it helps. | [PDF](papers/a-simple-contextual-correction-to-neural-scaling/a-simple-contextual-correction-to-neural-scaling.pdf) · [LaTeX](papers/a-simple-contextual-correction-to-neural-scaling/source) · [Edition note](papers/a-simple-contextual-correction-to-neural-scaling/README.md) |
 | Contextual neural scaling benchmark | Tests the proposed correction against affine, context, product, and gated baselines on six synthetic tasks. | [Report](reports/contextual-neural-scaling-benchmark/contextual-neural-scaling-benchmark.md) |
 
 ## Group skipping and feed-forward routing

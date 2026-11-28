@@ -1,22 +1,28 @@
 \documentclass[10pt,letterpaper]{article}
-\usepackage[margin=0.86in,includefoot,footskip=24pt]{geometry}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,graphicx,xcolor,placeins}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor,placeins}
 \usepackage[font=small,labelfont=bf]{caption}
-\usepackage[pdfauthor={Syed Imam},pdftitle={Exact Group Skipping in ReGLU with Shared Convex Gates},colorlinks=true,linkcolor=blue!50!black,citecolor=blue!55!black,urlcolor=blue!50!black]{hyperref}
-\graphicspath{{./}}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Exact Group Skipping in ReGLU with Shared Convex Gates},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{5pt plus 1pt}
-\setlength{\textfloatsep}{13pt plus 2pt minus 3pt}
-\setlength{\floatsep}{12pt plus 2pt minus 2pt}
-\raggedbottom
-\title{\bfseries Exact Group Skipping in ReGLU\\with Shared Convex Gates}
-\author{Syed Imam}
-\date{November 21, 2026}
+\setlength{\parskip}{.55em}
+\widowpenalty=8000
+\clubpenalty=8000
 \input{results.tex}
 
 \begin{document}
-\maketitle
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.6em}\hrule height .65pt\vspace{.9em}
+{\LARGE\bfseries Exact Group Skipping in ReGLU\\[.18em] with Shared Convex Gates\par}
+\vspace{.8em}
+{\large Syed Imam\par}
+\vspace{.2em}
+{\small November 21, 2026\par}
+\vspace{.7em}\hrule height .65pt
+\end{center}
+
 \begin{abstract}
 Activation sparsity saves work only when the runtime can identify inactive weights before loading them. This paper constrains the gate preactivations in each ReGLU group to convex combinations of a few learned affine scores. Four neurons copy the shared scores, so the group maximum equals their maximum. A nonpositive maximum certifies that both the value and output weight blocks can be skipped. We train the architecture on Fashion-MNIST and byte prediction on Tiny Shakespeare and WikiText-2, and time trained models with a native Apple M5 CPU implementation. \AbstractResults{} These experiments separate exact execution savings from model quality and show the importance of small dense, routed, and low-rank controls.
 \end{abstract}
@@ -117,7 +123,6 @@ Shared convex gates give a tight group inactivity condition for ReGLU and permit
 \paragraph{Reproducibility.}
 The companion artifacts retain source, checkpoint weights, per-seed quality and occupancy records, all timing samples, dataset checksums, and commands for analysis and PDF generation. Native test cases check zero thresholds, convex and signed gate behavior, and agreement with the PyTorch reference. The trained model timing checks native logits against reference evaluation, including cached decode. No cloud compute was used.
 
-\clearpage
 \begin{thebibliography}{99}
 \small
 \bibitem{shazeer2020} N. Shazeer. GLU Variants Improve Transformer. arXiv, 2020. \href{https://arxiv.org/abs/2002.05202}{arXiv:2002.05202}.

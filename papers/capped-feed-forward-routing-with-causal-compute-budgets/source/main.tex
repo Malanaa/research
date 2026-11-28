@@ -1,33 +1,32 @@
-\documentclass[11pt,letterpaper]{article}
+\documentclass[10pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern,microtype}
-\usepackage[margin=.87in,includefoot,footskip=.3in]{geometry}
-\usepackage{amsmath,amssymb,booktabs,array,caption}
-\usepackage{xcolor}
-\usepackage{titlesec}
-\usepackage[pdfauthor={Syed Imam},pdftitle={Capped Feed-Forward Routing with Causal Compute Budgets},colorlinks=true,linkcolor=blue!48!black,citecolor=blue!48!black,urlcolor=blue!48!black]{hyperref}
-\definecolor{heading}{HTML}{152C41}
-\titleformat{\section}{\Large\bfseries\color{heading}}{\thesection}{.65em}{}
-\titleformat{\subsection}{\normalsize\bfseries\color{heading}}{\thesubsection}{.65em}{}
-\titlespacing*{\section}{0pt}{2.0ex plus .4ex}{.95ex}
-\titlespacing*{\subsection}{0pt}{1.5ex}{.5ex}
-\captionsetup{font=small,labelfont=bf,skip=7pt}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor,array}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Capped Feed-Forward Routing with Causal Compute Budgets},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{.55em}
-\setlength{\abovecaptionskip}{7pt}
+\widowpenalty=8000
+\clubpenalty=8000
 \allowdisplaybreaks[1]
+
 \begin{document}
-
-{\color{heading}\rule{\linewidth}{.65pt}\par}
-\vspace{.45em}
-{\huge\bfseries\color{heading} Capped Feed-Forward Routing\\[.12em] with Causal Compute Budgets\par}
-\vspace{.4em}
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.6em}\hrule height .65pt\vspace{.9em}
+{\LARGE\bfseries Capped Feed-Forward Routing\\[.18em] with Causal Compute Budgets\par}
+\vspace{.8em}
 {\large Syed Imam\par}
+\vspace{.2em}
 {\small November 21, 2026\par}
-\vspace{.4em}
+\vspace{.7em}\hrule height .65pt
+\end{center}
 
-\noindent\textbf{Abstract.}
+\begin{abstract}
 We convert four feed-forward networks (FFNs) in OPT-350M by capping independently parameterized ReLU units with a group-level affine score. A causal allocator bounds the leading FFN multiply-accumulates (MACs) at every sequence prefix. A residual fit adjusts existing output weights using the always-active neurons. At the same arithmetic budget, the capped conversion reduces held-out perplexity by 3.35\% on WikiText-2 and 3.49\% on Tiny Shakespeare relative to an output-refit pruned dense model. On WikiText-2, it uses 35.4\% fewer MACs in the converted layers than a validation-selected wider dense control with held-out perplexity within 1\%. The wider control has lower perplexity on Tiny Shakespeare, where fixed top-$k$ also scores better than the cap. On an Apple M5, the capped conversion reduces median latency of the four FFNs by 11.1\% relative to the wider control. Whole-model cached decoding is slightly slower in the same comparison.
+
+\end{abstract}
 
 \section{Introduction}
 
@@ -153,7 +152,7 @@ These experiments cover one 331M-parameter model, four converted blocks, one con
 
 \section{Reproducibility}
 
-The accompanying experiment tree contains the conversion, causal replay, output refit, dense-width search, matched native timing harness, and checkpoints. \texttt{REPRODUCE.md} lists run commands. Raw quality and paired resamples are summarized in \texttt{folded/results.json}, wider-control selection is in \texttt{folded/quality\_controls.json}, and native samples and parity are in \texttt{folded/latency.json}. The records include split fingerprints and checkpoint hashes. Four tests cover the prefix and fold implementations. The conversion seed is 883.
+The accompanying experiment tree contains the conversion, causal replay, output refit, dense-width search, matched native timing harness, and checkpoints. \texttt{REPRODUCE.md} lists run commands. Raw quality and paired resamples are summarized in \path{folded/results.json}, wider-control selection is in \path{folded/quality_controls.json}, and native samples and parity are in \path{folded/latency.json}. The records include split fingerprints and checkpoint hashes. Four tests cover the prefix and fold implementations. The conversion seed is 883.
 
 {\small
 \begin{thebibliography}{10}

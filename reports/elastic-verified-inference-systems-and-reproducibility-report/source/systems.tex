@@ -1,19 +1,27 @@
 \documentclass[10pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern,microtype}
-\usepackage[margin=.87in]{geometry}
-\usepackage{amsmath,booktabs,array,float}
-\usepackage[hidelinks,pdftitle={Elastic Verified Inference: Systems and Reproducibility Report},pdfauthor={Syed Imam}]{hyperref}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,float,graphicx,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Elastic Verified Inference: Systems and Reproducibility Report},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{.55em}
+\widowpenalty=8000
+\clubpenalty=8000
 \setlength{\emergencystretch}{2em}
 \newcommand{\E}[1]{\csname ev:#1\endcsname}
 \input{numbers.tex}
-\title{Elastic Verified Inference\\[.35em]\large Systems and Reproducibility Report}
-\author{Syed Imam}
-\date{Unsubmitted technical report}
+
 \begin{document}
-\maketitle
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.6em}\hrule height .65pt\vspace{.9em}
+{\LARGE\bfseries Elastic Verified Inference\\[.18em] Systems and Reproducibility Report\par}
+\vspace{.8em}
+{\large Syed Imam\par}
+\vspace{.7em}\hrule height .65pt
+\end{center}
 
 \begin{abstract}
 This report documents a local implementation and evaluation of verified generation using alternative feed-forward widths of one pretrained model. It specifies the pinned target, the state and sampling contracts, the timing and accounting boundaries, and the evidence needed to reproduce the measurements. The accompanying empirical manuscript evaluates the research hypotheses. This report provides the operational details and records the scope of the system and its tests.
