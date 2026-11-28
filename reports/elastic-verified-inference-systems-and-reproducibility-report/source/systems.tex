@@ -1,0 +1,162 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=.87in]{geometry}
+\usepackage{amsmath,booktabs,array,float}
+\usepackage[hidelinks,pdftitle={Elastic Verified Inference: Systems and Reproducibility Report},pdfauthor={Syed Imam}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.55em}
+\setlength{\emergencystretch}{2em}
+\newcommand{\E}[1]{\csname ev:#1\endcsname}
+\input{numbers.tex}
+\title{Elastic Verified Inference\\[.35em]\large Systems and Reproducibility Report}
+\author{Syed Imam}
+\date{Unsubmitted technical report}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report documents a local implementation and evaluation of verified generation using alternative feed-forward widths of one pretrained model. It specifies the pinned target, the state and sampling contracts, the timing and accounting boundaries, and the evidence needed to reproduce the measurements. The accompanying empirical manuscript evaluates the research hypotheses. This report provides the operational details and records the scope of the system and its tests.
+\end{abstract}
+
+\section{Inputs, resources, and execution environment}
+
+The campaign implements the supplied written specification. Inventory found the earlier Qwen2.5 preprint, its editable source and raw data, and the pinned model cache. The proposed framework PDF was unavailable. The present code is a reimplementation. The earlier preprint and proposed speed examples supply no measured outcomes for this campaign. The environment record includes the earlier PDF's fingerprint.
+
+The run host is an Apple M5 with 16\,GiB unified memory running macOS 26.6 on arm64. The reference runtime is Python 3.14.7, NumPy 2.5.5, PyTorch 2.15.0, and Transformers 5.24.0. The paired request runs use the CPU, one PyTorch intra-operation and one inter-operation thread, and \texttt{VECLIB\_MAXIMUM\_THREADS=1}. The environment inventory records MPS availability and one mid-holdout OS observation of battery operation. Continuous thermal and power traces are unavailable. The campaign limits were 12 total device hours and zero new expenditure, with at most 30 minutes for correctness smoke testing and two device hours for the initial model pilot. Device limits include calibration and profiling. Timing runs on the shared host use serial requests.
+
+The target is \href{https://huggingface.co/Qwen/Qwen2.5-0.5B/tree/060db6499f32faf8b98477b0a26969ef7d8b9987}{\texttt{Qwen/Qwen2.5-0.5B}} at revision
+\begin{center}
+\texttt{060db6499f32faf8b98477b0a26969ef7d8b9987}.
+\end{center}
+The tokenizer comes from the same snapshot. The stored safetensors artifact uses SHA-256
+\begin{center}
+\small\texttt{88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342}.
+\end{center}
+\path{environment.json} records configuration and tokenizer hashes as well. The loader uses local files, FP32 weights, FP32 key/value tensors, evaluation mode, and PyTorch scaled-dot-product attention. Generation uses batch size one, a configured prompt limit of 512 tokens, and EOS token ID 151643. Performance runs use greedy decoding with no logit processors. The stochastic sampler supports temperature and optional top-$k$. Repetition penalties, top-$p$, padded or mixed-length batches, and concurrent serving are outside the implementation.
+
+The runner hashes the name-sorted loaded target tensors before calibration, after draft packing, and after completed measurement. The full target weights are held fixed. Calibration ranks SwiGLU channels by teacher feature energy and output column norm. The compact routes use views of a separately ordered bank. They retain the ordinary SwiGLU features with their gate, up, and down weights in consistent order. The compact route menu has widths 640, 1,280, 2,432, and 3,712 in the odd zero-indexed blocks of a 24-block model. The full hidden and FFN widths are 896 and 4,864, respectively. The model uses a 151,936-entry vocabulary. Optional routing, fragmentation, or shortlist experiments use only the draft path. Target prefill and verification use the original model and full vocabulary.
+
+\section{Data partitions and selection}
+
+The authored manifests are under \path{data/}. Each row has a split, family, prompt ID, source-document identifier, UTF-8 byte span, source SHA-256, prompt, and output cap. The three partitions contain eight calibration, 24 development, and 200 candidate final requests. Development includes conversation, code, and structured output. The final pool includes reasoning and translation outside the development families. The calibration partition ranks draft features. Development chooses route configurations and supplies observations for any fitted route selector.
+
+\path{make_prompts.py} checks exact duplicates and records maximum normalized word 5-gram Jaccard overlap inside the final pool and across splits. The pinned-tokenizer audit in \path{data/token_audit.json} checks identical token sequences and shared contiguous 12-token windows across each split pair. The saved audit finds zero overlaps by either token criterion. Recurring templates and related topics limit statistical independence in the authored suite. The benchmark logs token lengths and SHA-256 hashes of little-endian signed 64-bit token IDs. These checks address the supplied manifests. Overlap with target pretraining is unknown.
+
+\path{freeze.py} binds the parent run and raw-record digest, method configuration, request IDs, data hash, and timing order before final evaluation. The lock selects one session of paired fixed-route inference and the compatible baselines. It keeps the learned controller and other allocation variants in development. The final workload consists of short authored prompts and two output caps. The configured 512-token limit is an interface boundary. Longer storage and component probes are separate diagnostics.
+
+The initial search evaluates the four widths at horizon four. It then tests horizons one, two, and eight for the development winner, with alternating 16- and 32-token output caps. The width phase uses timing order seed 927 and the horizon phase seed 931. The paired request seed derives from 229 and the case order. The fixed route selection and the faster direct implementation are determined on development. The viability gate is a fixed route attaining at least 95\% of the best direct aggregate throughput on development. The larger serving objective requires a separate eligible experiment and a throughput lower bound of 1.20, a completion-p95 upper ratio of 1.05, a first-token upper ratio of 1.03, and no paging. These are protocol criteria.
+
+\section{Verification and rollback}
+
+Let the authoritative logical prefix have a physical key/value state and, when needed, one committed pending token. Direct decoding, a target bonus, or a correction can produce this token. The engine forks the physical prefix and computes proposals with the selected draft route. If a pending token exists, the draft first consumes it. Otherwise, the cached target logits supply the first proposal, which the verifier accepts under the stated contract. Later proposals use logits from the draft. The target verifies the pending token and speculative block in one append to a second fork. A rejection truncates the target trial to the pending token and accepted positions. The engine publishes only the validated target trial. The end-of-request cursor audit materializes the returned pending token outside the request timer.
+
+In greedy mode the verifier checks target argmaxes in order. In stochastic mode, \(p\) and \(q\) are target and actual proposal distributions at the same token history under the declared transform. A draw \(v\sim q\) is accepted with probability \(\min(1,p(v)/q(v))\). A rejection draws from \((p-q)_+\) after normalization. The proposal and correction masses sum to \(p\) because
+\[
+\min(p,q)+(p-q)_+=p
+\]
+componentwise. This is a distribution contract under the verifier's numerical semantics. The timing path uses greedy output. The sampler implementation follows standard speculative sampling. \cite{leviathan,chen}
+
+The synthetic tests enumerate an entire conditional three-token distribution, exercise disjoint top-$k$ support, and check empirical conditional frequencies. Other tests cover rollback after late rejection, conflicting proposal EOS, corrective EOS, fully accepted blocks, horizon exhaustion, fallback, and a verification interruption after mutating the trial state. A tiny Qwen test additionally checks KV storage isolation, truncate-and-continue logits, matched-subset packed and fragmented logits, and the actual support of the shortlist. The real-model smoke checks complete token strings against direct decoding for each greedy route on two prompts. It also runs stochastic cache diagnostics at temperature 0.8 and top-$k=24$. After appending any final pending token, it compares cursor length, argmax, and logits against an independent full-target prefill on the resulting sequence. Logit comparison uses absolute tolerance \(10^{-3}\) and relative tolerance \(4\times10^{-4}\). The timed benchmark separately asserts complete greedy sequence agreement across compared methods per request.
+
+\section{Memory and charged work}
+
+The planning estimate rounds the resident FP32 target weights to 2.0\,GB and permits up to 1.1\,GB for route packing. The baseline routes share one duplicate, fully packed FFN bank. For \(12\) modified layers, width \(H=4{,}864\), and hidden size \(d=896\), the three FP32 weight products contribute \(12\cdot 3Hd\cdot4\) bytes before extra route metadata or weights. Layer-specific packing, scorer weights, alternate layouts, and a draft vocabulary shortlist can add storage. Logical skipped channels still use resident weight storage. Setup reports target and draft bank bytes. The logged peak resident set is the process high-water mark and can include model loading, calibration, and previous requests.
+
+For \(L\) layers, \(n_{\rm kv}\) key/value heads, head size \(d_h\), and \(b\) bytes per scalar, the analytical target cache size per token is
+\[
+  K = 2L n_{\rm kv}d_hb
+    = 2\cdot24\cdot2\cdot64\cdot4
+    = 24{,}576\ \mathrm{bytes}.
+\]
+The local cache has \(12\) MiB of logical tensor contents at 512 positions. At fork, independent \texttt{DynamicLayer} records initially share key/value storages. Appending uses concatenation and allocates replacement tensors containing both prefix and new positions. Cropping can create a view that keeps the larger backing allocation alive. The diagnostic identifies unique backing storages by device and storage pointer. At 64, 256, and 512 positions it compares a fork with a full clone, then appends four tokens to each branch. Both branches lose prefix storage sharing with the original at append and occupy equal unique KV bytes in the diagnostic. This test quantifies allocated tensor storage for the states under inspection. It does not measure allocator peaks during concatenation, page traffic, or a device-wide RSS difference. Verifier logits and draft probabilities add workspace. For example, one dense float64 proposal-probability vector occupies \(8\cdot151{,}936\) bytes, and a speculative block can retain one vector per proposal while verifying.
+
+The credit experiment bills leading FFN multiply-accumulates as integer units. With target and route costs \(V\) and \(D_r\) per position, pending indicator \(m\in\{0,1\}\), and proposal horizon \(h>0\), it reserves
+\[
+ D_r(m+h-1)+V(m+h).
+\]
+The direct fallback reserves \(Vm\). The engine records actual draft and verification positions, including discarded work. Credit is earned only for emitted tokens. A bounded ledger expires excess credit, and the instantaneous control restricts each reservation further. Its cumulative charge is at most its bootstrap credit plus per-token credit times cumulative committed length. The mechanism diagnostic uses initial credit \(8V\), per-token credit \(2V\), capacity \(16V\), and an instantaneous reservation limit \(7V\). This is a bound on the defined work units. Attention, vocab projection, cache movement, and Python routing appear in elapsed time and are outside these charges. Prefill is outside the credit ledger and included in end-to-end request latency.
+
+The standalone \path{credit_compare.py} replay separates carry from the instantaneous reservation limit. It takes the same development validation requests from the mechanism run and interleaves direct decoding, carry, and matched no-carry. Both ledger variants use the same route and horizon menu, startup balance \(8V\), per-token credit \(4V\), capacity \(16V\), and causal action scoring. The per-token deposit covers a one-token speculative block in either arm. After a cycle emitting \(n\) tokens, no-carry expires all unspent earlier credit and closes with \(\min(16V,4Vn)\). Carry retains the unused balance up to capacity. Both debit all realized proposal and verification positions. The replay uses timing order seed 951 in a separate session after the frozen timing run.
+
+\section{Timing and evidence}
+
+Each arm receives a short warmup. The runner shuffles case order and interleaves the methods per request. Both direct arms and the compatible stock prompt-lookup implementation use the same target and greedy stopping rule. The stock prompt-lookup configuration uses four candidate tokens and n-grams of at most three tokens. Wall time begins just before generation and includes prefill and decoding. The local engine includes routing, draft and verification work, rollback, and creation of the emitted token list. The stock timer stops when \texttt{generate} returns, before converting the result tensor to a list. Model loading, calibration, packing, prompt tokenization, and the separate numerical replay are outside request timing. First-token time starts before prefill. The stock interface uses its streamer and the local engine observes the first committed cycle. The local engine logs policy, forks, draft work, target verification, and truncation. Correction sampling and other unlisted logic contribute to cycle and request time. Raw timing includes cycle instrumentation, and its separate overhead was not measured. These request observations exclude queueing and concurrent serving.
+
+The primary statistic is total emitted tokens divided by total elapsed request seconds. A paired throughput ratio compares that statistic over the same requests. The analysis resamples paired request IDs in development and whole topic clusters in the frozen holdout. Each held-out topic contains all five prompt families. Percentile intervals describe variation over the authored suite in its measured sessions. Tail statistics are descriptive. The component probe uses repeated matched prefixes and separately evaluates a target step, four-position target verification, a draft step, the model body without its head, and a target step with FFN outputs suppressed. These counterfactual timings diagnose fixed costs. The registry preserves both UTC event stamps and monotonic elapsed timers. The UTC span of the holdout run exceeds its recorded monotonic duration, and the source of that gap was not measured. Reported throughput uses the recorded monotonic intervals.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.31\linewidth}>{\raggedright\arraybackslash}p{.64\linewidth}@{}}
+\toprule
+Artifact & Contents\\
+\midrule
+\path{protocol_v1.json}, \path{environment.json} &
+Frozen pilot definitions, model and tokenizer fingerprints, resources, limits, and runtime.\\
+\path{runs/registry.jsonl} &
+Append-only status changes, UTC event, run and parent IDs, phase, command, configuration and protocol fingerprints, and analysis version. The workspace has no Git revision, so the run records carry a source-file digest.\\
+\path{runs/<id>/configuration.json}, \path{setup.json} &
+Requested split, seeds, limits, backend, weight hash checks, calibration inputs, packing and setup costs.\\
+\path{runs/<id>/requests.jsonl}, \path{phases.jsonl} &
+Request ID, split, family, tokenization hash, route/horizon, method order, cap, output, times, process high-water RSS, and cycle records.\\
+\path{runs/<id>/complete.json}, \path{status.json} &
+Expected row and method counts, terminal status, raw-data fingerprint, and gate or diagnostic provenance. Failures preserve existing rows and exception status.\\
+\path{runs/summary.json}, \path{claims.json} &
+Paired analysis and the mapping from claims to qualifying run evidence, metrics, and limitations.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A native cycle includes attempted, accepted, discarded, and rejected proposal counts, the emitted and proposed token IDs, the pending tail, pre- and post-cycle cache length, draft and target position counts, and component timing. Ledger records add reservations, charged work, earned credit, and balance. Dynamic controls record per-layer tile and position counts. A greedy mismatch saves the prompt, reference output and disagreements before aborting. A completed benchmark requires every expected request--method pair, finite timing, and final target hash agreement. Recovery reuses completed request--method pairs only under matching run configuration and protocol. The saved source hash should also be checked before reusing rows after a code change. A partial log carries no completion guarantee.
+
+\section{Research questions and qualifying comparisons}
+
+\begin{description}
+\item[H1. Cheap sparse proposals.] Compare complete requests with validated fixed routes to both implementations of direct target decoding. Retained width or accepted length alone cannot establish a speedup.
+\item[H2. Verifier-supervised allocation.] The development diagnostic fits action-wise ridge regressions for committed tokens and complete cycle seconds from matched request prefixes. Known inputs include prefix length, remaining output, and pending state. The measured controls include the pilot-selected fixed route and two core/width configurations with fixed top-$k$ and positive-threshold group routing. The results cover one observed menu, one development split, and one timing session.
+\item[H3. Credit carry.] The mechanism run contrasts an instantaneous reservation cap with bounded carry. The matched no-carry replay changes expiration while holding the other ledger and selection parameters fixed. Both provide reservation and charge traces for conservation checks.
+\item[H4. Route layout.] A compact route and a fragmented execution share the retained weights. Their matched-subset PyTorch comparison measures the cost of dispatching the same subset as independent chunks. It provides no comparison with a fused arbitrary-mask kernel.
+\item[H5. Shared history.] Storage identity tests quantify the shared fork before append and the backing storage after concatenation. Cursor and complete sequence checks address fidelity. Actual persistent prefix pages require a different cache backend.
+\item[H6. External decoding control.] Stock Transformers prompt lookup is the compatible external speculative control. The direct reference is chosen on development. The observed comparison covers one target, host, prompt suite, precision, and serial batch-one runtime.
+\end{description}
+
+\section{Reproduction commands}
+
+From the extracted archive, open the project directory. Use a separate writable copy for a fresh replay and preserve the archived runs and lock elsewhere. The pinned package list recreates the reference runtime where those versions are available.
+\begin{verbatim}
+cd connection_research/elastic
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+hf download Qwen/Qwen2.5-0.5B \
+  --revision 060db6499f32faf8b98477b0a26969ef7d8b9987 \
+  --include '*.json' '*.txt' 'model.safetensors'
+\end{verbatim}
+Verify the files against \path{environment.json}. Run calibration and benchmarks serially. The \texttt{--dynamic} flag adds the fixed top-$k$ and threshold controls. The credit replay consumes the mechanism validation split. Analysis can also rebuild outputs directly from the shipped records.
+\begin{verbatim}
+export VECLIB_MAXIMUM_THREADS=1
+mkdir -p runs
+python make_prompts.py
+python -m pytest -q test_engine.py test_ledger.py test_backend.py \
+  > runs/synthetic.log
+python smoke.py
+python bench.py pilot --run-id pilot-v1
+python freeze.py
+python diagnostics.py --dynamic
+python bench.py heldout --run-id heldout-v1 --order-seed 3331
+python credit_compare.py --run-id credit-v1
+python analyze.py --final
+(cd paper && latexmk -pdf -halt-on-error main.tex)
+(cd paper && latexmk -pdf -halt-on-error systems.tex)
+\end{verbatim}
+\clearpage
+\input{systems_results.tex}
+
+\begin{thebibliography}{2}
+\bibitem{leviathan} Yaniv Leviathan, Matan Kalman, and Yossi Matias.
+\href{https://proceedings.mlr.press/v202/leviathan23a.html}{Fast Inference from Transformers via Speculative Decoding}. ICML, 2023.
+\bibitem{chen} Charlie Chen et al.
+\href{https://arxiv.org/abs/2302.01318}{Accelerating Large Language Model Decoding with Speculative Sampling}. arXiv, 2023.
+\end{thebibliography}
+\end{document}

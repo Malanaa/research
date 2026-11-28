@@ -1,0 +1,168 @@
+{
+  "complete": true,
+  "rows": [
+    {
+      "bits": 8,
+      "seed": 44,
+      "packed_up_down_bytes": 4276224,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 6.890201742493218e-09,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 2.3401735660399936e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_44.pt",
+      "float32_reference_ppl": 10.306303345507732,
+      "heldout": {
+        "nll": 2.3327452553399803,
+        "perplexity": 10.306195871863576,
+        "targets": 55744
+      }
+    },
+    {
+      "bits": 4,
+      "seed": 44,
+      "packed_up_down_bytes": 2179072,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 6.522571371903041e-09,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 2.429089285271857e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_44.pt",
+      "float32_reference_ppl": 10.306303345507732,
+      "heldout": {
+        "nll": 2.3328725900223004,
+        "perplexity": 10.30750829159735,
+        "targets": 55744
+      }
+    },
+    {
+      "bits": 8,
+      "seed": 55,
+      "packed_up_down_bytes": 4276224,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 1.6689300537109375e-06,
+          "relative_l2": 1.0120571047878002e-08,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 3.5984104584940724e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_55.pt",
+      "float32_reference_ppl": 10.351064758787535,
+      "heldout": {
+        "nll": 2.3371127399046028,
+        "perplexity": 10.351306461449049,
+        "targets": 55744
+      }
+    },
+    {
+      "bits": 4,
+      "seed": 55,
+      "packed_up_down_bytes": 2179072,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 1.1920928955078125e-06,
+          "relative_l2": 9.305343162679947e-09,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 3.814697265625e-06,
+          "relative_l2": 3.46485080626735e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_55.pt",
+      "float32_reference_ppl": 10.351064758787535,
+      "heldout": {
+        "nll": 2.3373915303314594,
+        "perplexity": 10.354192708906346,
+        "targets": 55744
+      }
+    },
+    {
+      "bits": 8,
+      "seed": 66,
+      "packed_up_down_bytes": 4276224,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 1.642225555542609e-08,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 1.9073486328125e-06,
+          "relative_l2": 3.432487716281685e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_66.pt",
+      "float32_reference_ppl": 10.309793665787678,
+      "heldout": {
+        "nll": 2.333091254075551,
+        "perplexity": 10.309762419578702,
+        "targets": 55744
+      }
+    },
+    {
+      "bits": 4,
+      "seed": 66,
+      "packed_up_down_bytes": 2179072,
+      "float32_up_down_bytes": 16777216,
+      "checks": [
+        {
+          "layer": 0,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 1.62352797872245e-08,
+          "checked_rows": 128
+        },
+        {
+          "layer": 1,
+          "max_abs": 9.5367431640625e-07,
+          "relative_l2": 3.309980201038343e-08,
+          "checked_rows": 128
+        }
+      ],
+      "checkpoint": "shakespeare_512_checkpoints/anchor_budgeted_66.pt",
+      "float32_reference_ppl": 10.309793665787678,
+      "heldout": {
+        "nll": 2.333084699891328,
+        "perplexity": 10.309694847717948,
+        "targets": 55744
+      }
+    }
+  ],
+  "scope": "signed symmetric row scaling within each tile, float32 gate scores and mixers; unpack-to-float reference arithmetic. No quantized latency measurement."
+}

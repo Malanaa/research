@@ -1,0 +1,13 @@
+method,seed,execution,calls,p50_us,p95_us
+dense_wide,44,native_dense,640,656.667,871.458
+dense_narrow,44,native_dense,640,183.792,208.542
+anchor_budgeted,44,native_full,640,528.2705,711.958
+anchor_budgeted,44,native_sparse,640,197.4375,241.625
+dense_wide,55,native_dense,640,656.7495,884.667
+dense_narrow,55,native_dense,640,184.41649999999998,227.458
+anchor_budgeted,55,native_full,640,525.354,688.25
+anchor_budgeted,55,native_sparse,640,189.5205,264.29200000000003
+dense_wide,66,native_dense,640,656.9165,852.625
+dense_narrow,66,native_dense,640,184.0,201.542
+anchor_budgeted,66,native_full,640,529.937,716.0
+anchor_budgeted,66,native_sparse,640,197.95850000000002,299.125

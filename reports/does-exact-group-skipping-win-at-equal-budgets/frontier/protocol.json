@@ -1,0 +1,7 @@
+{
+  "training": {"corpus":"Tiny Shakespeare", "width":512, "steps":750, "seeds":[44,55,66], "new_dense_hidden_widths":[128,160,192,384], "archive_dense_hidden_widths":[256,2048]},
+  "selection": {"quality_budget_relative_ppl":0.01, "latency_budget_slack_fraction":0.05, "mac_budget":"less than or equal to the convex checkpoint at its validation mean activity", "scope":"same seed and held-out checkpoint; select on validation quality and validation CPU decode latency"},
+  "test": {"examples_for_latency":96,"timing_rounds":5,"validation_examples_for_latency":64,"validation_timing_rounds":3,"latency_metric":"batch-one cached next-byte decoding p50, with p95 reported","corpus_metrics":"full frozen test windows, byte perplexity and accuracy"},
+  "candidates":["wide dense","narrow dense width sweep","fixed top-two ReGLU","QNNPACK dynamic int8 dense FFNs","shared convex gates"],
+  "notes":"No training or timing result is used to set the margins. MACs are FFN-only leading terms in float32 and do not compare bit-level compute. Tests are reported descriptively across three seeds."
+}

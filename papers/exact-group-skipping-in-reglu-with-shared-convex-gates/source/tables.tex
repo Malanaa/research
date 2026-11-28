@@ -1,0 +1,63 @@
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Vision and smaller text models. Quality is mean and sample SD. Latencies are microseconds.}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & Test quality & Active mean / p95 & Params (M) & FFN p50 & Model p50 / p95 \\
+\midrule
+\multicolumn{6}{l}{\textbf{Fashion-MNIST (accuracy in percent)}} \\
+Wide dense & 86.140 $\pm$ 0.082 & -- & 2.42 & 40.4 & 54.2 / 57.1 \\
+MAC-matched dense & 85.823 $\pm$ 0.362 & -- & 0.26 & 9.2 & 22.5 / 23.3 \\
+Dense 64 & 85.777 $\pm$ 0.188 & -- & 0.16 & 7.9 & 20.7 / 21.9 \\
+Top-two router & 85.810 $\pm$ 0.707 & 2.00 / 2 & 2.43 & 11.0 & 23.8 / 27.1 \\
+Convex, no budget & 86.017 $\pm$ 0.457 & 9.65 / 13 & 1.67 & 26.0 & 34.8 / 41.9 \\
+Convex, budgeted & 84.953 $\pm$ 0.775 & 1.97 / 3 & 1.67 & 9.7 & 22.8 / 27.3 \\
+\addlinespace[3pt]
+\multicolumn{6}{l}{\textbf{Tiny Shakespeare, width 128 (byte perplexity)}} \\
+Wide dense & 10.716 $\pm$ 0.041 & -- & 0.55 & 18.6 & 116.7 / 124.3 \\
+Narrow dense & 10.947 $\pm$ 0.055 & -- & 0.21 & 9.8 & 113.7 / 120.7 \\
+Top-two router & 10.896 $\pm$ 0.049 & 2.00 / 2 & 0.56 & 13.2 & 119.2 / 125.8 \\
+Convex, no budget & 10.816 $\pm$ 0.022 & 15.22 / 16 & 0.44 & 31.6 & 130.9 / 140.1 \\
+Convex, budgeted & 10.940 $\pm$ 0.068 & 1.92 / 4 & 0.44 & 13.1 & 117.0 / 124.0 \\
+Convex, strict & 11.071 $\pm$ 0.075 & 1.85 / 3 & 0.44 & 13.2 & 117.9 / 129.4 \\
+\addlinespace[3pt]
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Expanded text benchmarks. Quality is byte perplexity, reported as mean and sample SD (lower is better). Latencies are microseconds.}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & Test quality & Active mean / p95 & Params (M) & FFN p50 & Model p50 / p95 \\
+\midrule
+\multicolumn{6}{l}{\textbf{Tiny Shakespeare, width 512}} \\
+Wide dense & 10.334 $\pm$ 0.054 & -- & 8.50 & 318.3 & 487.9 / 520.9 \\
+Narrow dense & 10.156 $\pm$ 0.097 & -- & 2.99 & 13.1 & 109.1 / 115.8 \\
+Top-two router & 10.496 $\pm$ 0.136 & 2.00 / 2 & 8.51 & 17.0 & 137.7 / 165.4 \\
+Convex, budgeted & 10.322 $\pm$ 0.025 & 1.66 / 5 & 6.48 & 14.5 & 118.6 / 167.5 \\
+\addlinespace[3pt]
+\multicolumn{6}{l}{\textbf{WikiText-2, width 256}} \\
+Wide dense & 9.329 $\pm$ 0.277 & -- & 2.25 & 22.6 & 88.0 / 93.6 \\
+Narrow dense & 9.983 $\pm$ 0.167 & -- & 0.87 & 7.3 & 74.8 / 79.6 \\
+MAC-matched dense & 10.004 $\pm$ 0.137 & -- & 0.84 & 7.2 & 74.3 / 77.2 \\
+Top-two router & 9.941 $\pm$ 0.342 & 2.00 / 2 & 2.26 & 8.8 & 76.8 / 82.7 \\
+Convex, budgeted & 10.006 $\pm$ 0.195 & 1.67 / 4 & 1.76 & 7.9 & 75.9 / 83.3 \\
+Signed, budgeted & 10.011 $\pm$ 0.175 & 1.72 / 5 & 1.76 & 11.8 & 79.8 / 87.6 \\
+\addlinespace[3pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{quality.pdf}
+\caption{Held-out byte perplexity and batch-one cached decoding. Error bars are sample standard deviations across three seeds; latency is the median checkpoint p50. Lower is better on both axes.}
+\end{figure}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{batch.pdf}
+\caption{Batch scaling of trained width-512 feed-forward blocks. Each series uses its fastest measured native or tensor executor at the given batch setting, selected by median p50 across seeds and layers. Timing excludes attention.}
+\end{figure}

@@ -1,0 +1,316 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Adaptive Tile Allocation and Signed Clipping in Qwen2.5},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.6em}
+\setlength{\intextsep}{12pt plus 3pt minus 3pt}
+\widowpenalty=8000
+\clubpenalty=8000
+\newcommand{\nll}{\mathrm{NLL}}
+\newcommand{\PPL}{\mathrm{PPL}}
+\newcommand{\clip}{\operatorname{clip}}
+
+\begin{document}
+
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.7em}
+\hrule height .65pt
+\vspace{.9em}
+{\LARGE\bfseries Adaptive Tile Allocation and Signed Clipping\\[.15em] in Qwen2.5\par}
+\vspace{.9em}
+{\large Syed Imam\par}
+\vspace{.2em}
+{\small November 22, 2026\par}
+\vspace{.7em}
+\hrule height .65pt
+\end{center}
+
+\begin{abstract}
+A group score can determine which feed-forward tiles to execute and bound the features within retained tiles. We test these operations separately in pretrained SwiGLU decoders. A causal credit allocator redistributes tile work across tokens under the same prefix arithmetic ceiling as fixed top-$k$. A signed cap clips the magnitude of each retained SwiGLU feature. In three conversions of Qwen2.5-0.5B, adaptive allocation without clipping lowers WikiText-2 perplexity by 1.33\% relative to fixed top-$k$ in a shared-weight comparison. Adding clipping to adaptive allocation yields no clear quality gain on either holdout. In a single Qwen2.5-1.5B conversion, adding clipping raises WikiText-2 perplexity by 0.41\%. We also compare independently refit routed checkpoints with pruned SwiGLU and a packed SwiGLU--affine hybrid under a prospectively specified protocol. The deployed cap misses the teacher-quality margin on WikiText-2 at both sizes, and the primary 0.5B full-model decode benchmark misses its 3\% median latency target against the compressed controls. The results identify an allocation effect on one corpus at 0.5B and show that group skipping survives removal of the clipping operation.
+\end{abstract}
+
+\section{Introduction}
+
+Conditional feed-forward computation can save weight products when a router identifies useful subsets of pretrained features. A routing rule also changes what the decoder computes, and an arithmetic saving must survive dispatch, memory access, and the rest of the decoder to reduce wall-clock latency. These considerations become important at the high retained widths needed to approach teacher quality.
+
+We study two interventions in the SwiGLU feed-forward networks (FFNs) of Qwen2.5 \cite{qwen,glu}. The first changes the number of selected tiles using a causal credit ledger. The second bounds the magnitude of retained features using a signed group cap. We hold the pretrained projections, group layout, and score parameters fixed for the intervention. A separate deployment comparison applies family-specific output refits and tests the resulting checkpoints against three compressed controls.
+
+\section{Related work}
+
+CATS thresholds gated activations to induce sparsity, and LoPA uses a low-parameter gate to avoid expensive FFN products \cite{cats,lopa}. Prox uses a shared proxy mask for sparse execution of all three SwiGLU projections \cite{prox}. CMoE divides pretrained neurons into shared and routed groups \cite{cmoe}. ReMoE uses a rectified expert mixing weight \cite{remoe}. Here the rectified score sets a clipping ceiling for independently parameterized signed SwiGLU features. The allocation depends on the score and available credit.
+
+Existing adaptive routing methods vary expert use by token or across a sequence \cite{d2d,seqtopk}. Online SeqTopK uses past routing scores in the allocation decision \cite{seqtopk}. The rule tested here uses a scalar balance of actual tile expenditures and ranks the current token's eligible groups. We evaluate the added clipping operation separately from this rule. The residual fit in the deployment comparison follows the principle of absorbing reconstruction into existing output weights \cite{liar}.
+
+\clearpage
+\section{Method}
+
+\subsection{SwiGLU tiles and the signed cap}
+
+For layer input $x\in\mathbb R^d$, a pretrained unit has the feature
+\begin{equation}
+ h_i(x)=\operatorname{SiLU}(w_i^\top x+\beta_i)\,(v_i^\top x+\eta_i).
+ \label{eq:swiglu}
+\end{equation}
+The converted FFN retains $c$ core units and puts the remaining units into $G$ groups of $T$ units. Core units always execute. An affine router produces group scores $r_g(x)$, and $s_g(x)=r_g(x)-\theta$ is the thresholded score. For a dispatched tile the signed cap changes its feature to
+\begin{equation}
+ \tilde h_i(x)=\clip\big(h_i(x),-b_g(x),b_g(x)\big),\qquad
+ b_g(x)=\gamma \max\{s_g(x),0\}.
+ \label{eq:cap}
+\end{equation}
+Undispatched tiles contribute zero in all variants. Without the cap, a dispatched tile uses \eqref{eq:swiglu}. The sign of a nonzero feature is preserved when its positive clipping bound is reached. A nonpositive score makes the capped feature zero, including when a fixed-count mask selects that group.
+
+\subsection{Causal tile allocation}
+
+At token $t$, the adaptive rule adds $k$ units of credit to the available balance and retains the highest-scoring tiles among those with $s_g(x_t)>0$, up to the funded count. It debits one credit per tile. Fixed top-$k$ selects exactly $k$ tiles by score. With initial balance $r_0=0$ and $a_t$ executed tiles, the adaptive balance satisfies
+\begin{equation}
+ r_t=r_{t-1}+k-a_t \geq 0
+ \quad\Longrightarrow\quad
+ \sum_{j=1}^t a_j\leq tk.
+ \label{eq:credit}
+\end{equation}
+The router and core cost $C_0=dG+3dc$ leading multiply-accumulates (MACs) and each tile costs $C_T=3dT$. Both routing rules therefore share prefix ceiling $t(C_0+kC_T)$. Credit carried between tokens can fund a burst. The guarantee concerns the leading projection arithmetic.
+
+A full-sequence reference uses the same rule. If $S_t$ is the cumulative count of positive requests, the cumulative number of rejections is $D_t=\max(D_{t-1}, S_t-tk)$ with $D_0=0$. The reference rejects the lowest-ranked requests on token $t$ until it has removed $D_t-D_{t-1}$ of them. The native backends use the online balance directly.
+
+\subsection{Fitting, controls, and attribution}
+
+Core selection uses mean squared teacher feature activity times the squared norm of each corresponding output column. Remaining units are grouped by balanced response similarity. A ridge fit maps inputs to a target based on sketched teacher group-output energy. The cap gain is scaled by the calibration feature magnitude and score dispersion. The threshold is selected by local validation error for the capped allocator.
+
+The shared-weight comparison crosses allocation (fixed or adaptive) and clipping (off or on). The four references use the same reordered teacher projections, fixed group scorer, gain, and threshold. This estimates each intervention under shared calibration. Earlier-layer changes can alter inputs and routing decisions at later layers. At a fixed input and credit state, the two adaptive references dispatch exactly the same tiles. Both can skip the unused gate, up, and down products.
+
+The deployment comparison fits each routed model's teacher residual on the existing core features. The correction is an affine map on those features, so its coefficients can be added to the existing core output columns and its intercept to the output bias. The pruned SwiGLU control fits a width-reduced projection with a teacher prior and refit. The hybrid reserves part of its width for affine features initialized by reduced-rank regression. It executes $n$ SwiGLU and $m$ affine features in two packed products with leading cost $d(3n+2m)$. The dense and hybrid controls use local distillation. The routed comparisons use analytic scoring and residual refits.
+
+\clearpage
+\section{Prospective evaluation}
+
+\textbf{Checkpoints and data.}
+The primary model is Qwen2.5-0.5B at three seeds (883, 1097, 1619). It converts 12 of 24 FFNs. The size check converts 14 of 28 FFNs in Qwen2.5-1.5B at seed 883. Both target odd zero-indexed blocks and use 128-unit tiles. For 0.5B, the core has 2,048 units and candidate widths are 4,096 and 4,480 out of 4,864. For 1.5B, the core has 4,096 units and candidates are 7,552 and 8,320 out of 8,960. The model width for routed variants is $c+kT$ at the nominal budget.
+
+Each seed draws 16 WikiText-2 calibration contexts and eight Tiny Shakespeare calibration contexts \cite{wiki,shakespeare}. All seeds within a size use common validation sets of 16 and 12 contexts, respectively. The test sets contain 48 contexts each and score 128 tokens per context, or 6,144 targets per corpus. The test spans exclude the calibration and validation spans and the source spans used in earlier benchmarks. Both corpora contribute to validation, so the holdouts quantify performance on new spans within those genres.
+
+\textbf{Selection and success criteria.}
+The protocol fixes checkpoint revisions, calibration procedure, seeds, candidate widths, margins, and timing workloads before holdout scoring. Within each method and seed, select the candidate with lowest mean validation MACs among those within 5\% of teacher perplexity on both corpora. If no candidate qualifies, retain the one with the smallest worst relative validation perplexity and mark it ineligible. All selections at a model size freeze before that size's test losses are evaluated.
+
+The primary quality criterion requires eligible selections and test noninferiority on both corpora. The one-sided 95\% upper bound on the paired mean difference in NLL must be within $\log(1.05)$ of the teacher and within $\log(1.01)$ of each compressed comparator. Each seed's point estimate must meet the same tolerance. The bootstrap resamples seeds and shared context indices while retaining all within-seed and within-context pairings. At 1.5B the uncertainty is over contexts for its single seed. The latency criterion requires a median reduction of at least 3\%, with the paired ratio interval below one, for each comparator and primary timing condition.
+
+\section{Held-out quality}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Qwen2.5-0.5B} & \multicolumn{2}{c}{Qwen2.5-1.5B}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & WikiText-2 & Shakespeare & WikiText-2 & Shakespeare\\
+\midrule
+Original teacher & 30.471 & 68.510 & 21.985 & 37.245\\
+Capped routing & 32.138 & 70.440 & 23.362 & 39.192\\
+Fixed top-$k$ & 32.455 & 70.880 & 23.407 & 39.142\\
+Pruned and refit SwiGLU & 32.207 & 69.905 & 23.480 & 38.439\\
+Packed SwiGLU--affine hybrid & 32.556 & 70.053 & 23.656 & 38.437\\
+\bottomrule
+\end{tabular}
+\caption{Test perplexity for the selected or closest candidates. Values exponentiate mean token NLL over contexts and, at 0.5B, over three seeds. Quality replay uses FP32 at 0.5B and FP16 at 1.5B on MPS.}
+\label{tab:quality}
+\end{table}
+
+Every selected or closest checkpoint is the wider grid candidate. At 0.5B, capped routing meets the validation margin at two seeds and fixed top-$k$ at one. Both packed families miss it in all three. Averaged over seeds, the cap executes about 143.7M target-layer MACs per token on WikiText-2 and 142.8M on Shakespeare. Fixed top-$k$ uses 144.7M, the packed controls use 144.5M, and the original target FFNs use 156.9M.
+
+\clearpage
+\subsection{Quality relative to teacher and controls}
+
+At 0.5B, cap perplexity is 5.47\% above teacher on WikiText-2 and 2.82\% above on Shakespeare (one-sided upper bounds 6.34\% and 3.44\%). The WikiText-2 result exceeds the teacher tolerance. Relative to fixed top-$k$, the cap is 0.98\% lower on WikiText-2 and 0.62\% lower on Shakespeare by point estimate, meeting the 1\% noninferiority criterion on both corpora. Against refit dense and hybrid, the Shakespeare upper bounds are 1.48\% and 1.32\%. The joint quality criterion is unmet.
+
+At 1.5B all methods miss validation eligibility. The wider capped candidate is 6.27\% above teacher perplexity on WikiText-2 and 5.23\% above on Shakespeare (one-sided upper bounds 7.36\% and 6.65\%). The cap and fixed top-$k$ achieve similar observed perplexities, and the packed controls achieve lower Shakespeare perplexity (Table~\ref{tab:quality}). This is a size check within the same model family at one conversion seed.
+
+\section{Shared-weight attribution}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{attribution.pdf}
+\caption{Paired test perplexity change in the shared-weight comparisons. Points are percentage changes obtained by exponentiating paired mean NLL differences. Error bars are two-sided 95\% paired bootstrap intervals, using seeds and contexts at 0.5B and contexts at 1.5B.}
+\label{fig:attribution}
+\end{figure}
+
+At 0.5B, adaptive allocation without clipping reduces WikiText-2 perplexity by 1.33\% relative to fixed top-$k$. Its mean NLL difference is $-0.0134$ nats/token with a 95\% interval of $[-0.02039,-0.00634]$. On Shakespeare the point estimate is a 0.15\% increase and the interval includes zero. Adding the cap to adaptive allocation changes perplexity by $+0.02\%$ and $+0.10\%$, with both NLL intervals including zero. Adding the cap to fixed allocation increases perplexity by 0.98\% on WikiText-2 and 2.02\% on Shakespeare, with both intervals above zero.
+
+At 1.5B, adaptive allocation without clipping gives a 0.55\% lower WikiText-2 perplexity point estimate than fixed top-$k$, with an interval that includes zero. Adding clipping to adaptive allocation increases WikiText-2 perplexity by 0.41\%, with a paired NLL interval of $[0.00113,0.00753]$. The corresponding Shakespeare change is 0.04\% with an interval that includes zero. The fixed-allocation clip increases perplexity by 1.30\% and 1.18\% on the two corpora.
+
+These comparisons isolate inference interventions conditioned on the shared threshold, which was calibrated for the capped allocator. The independently refit deployment checkpoints in Table~\ref{tab:quality} answer a different question about end-to-end quality at each family's selected operating point.
+
+\clearpage
+\section{Whole-model cached decoding}
+
+\textbf{Timing and verification.}
+The primary benchmark uses FP32, batch-one teacher-forced cached decoding on an Apple M5 CPU. Both routed methods use a common Accelerate kernel that packs gate and up weights, groups contiguous retained tiles, and maintains online credit within the timed step. The other paths use packed Accelerate projections. Each timing condition uses eight cases from a separate WikiText-2 pool, five randomized rounds, and four consecutive cached steps per case, for 160 observations per model and prefix. Prefix lengths are 64 and 256 tokens. The timer includes the vocabulary head, cache writes, online allocation, and weight product execution. It excludes packing, prefill, cache restoration, and sampling.
+
+Two processes use different conversion seeds and randomization orders. All 640 native/reference argmax checks and 1,536 layer-credit checks agree, with maximum absolute logit error $1.77\times10^{-4}$. The comparisons verify the numerical implementation of each converted checkpoint. Paired timing ratios are bootstrapped over timing contexts with rounds and steps kept together.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Seed and prefix & Teacher & Capped & Fixed top-$k$ & Refit dense & Hybrid\\
+\midrule
+883, 64 & 40.03 / 81.88 & 38.83 / 84.59 & 38.65 / 62.80 & 38.57 / 73.54 & 39.10 / 59.25\\
+883, 256 & 44.57 / 149.78 & 44.06 / 135.81 & 43.93 / 85.85 & 43.85 / 100.44 & 44.52 / 112.70\\
+1097, 64 & 41.24 / 106.82 & 41.16 / 85.39 & 40.93 / 94.88 & 40.58 / 98.04 & 40.27 / 99.44\\
+1097, 256 & 44.57 / 272.60 & 45.25 / 202.28 & 44.49 / 339.46 & 44.75 / 218.69 & 43.94 / 221.14\\
+\bottomrule
+\end{tabular}
+\caption{Primary Qwen2.5-0.5B CPU timings. Cells give median / p95 milliseconds per full-model cached decode step. Each seed is measured in its own process.}
+\label{tab:cpu}
+\end{table}
+
+\textbf{Primary CPU results.}
+Capped median latency is 0.29--1.70\% higher than fixed top-$k$ and 0.47--1.43\% higher than refit dense by point estimate. All ratio intervals for those comparisons span one. Relative to the hybrid, the cap's median is 0.68--1.04\% lower at seed 883 and 2.22--2.98\% higher at seed 1097. The cap misses the 3\% latency criterion (Table~\ref{tab:cpu}). Conversion seed and timing session vary together, leaving their respective contributions unresolved.
+
+\subsection{Exploratory Metal replay at 0.5B}
+
+The Metal path compiles on-device SwiGLU dispatch for both routers and uses packed stock MPS projections for the other paths. Credit stays on the GPU, and timing synchronizes after each step. The replay uses the seed-883 checkpoints, the same timing cases, and FP32. It passes all 320 argmax and 768 layer-credit checks. Its maximum absolute logit error is $1.44\times10^{-4}$.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Prefix & Teacher & Capped & Fixed top-$k$ & Refit dense & Hybrid\\
+\midrule
+64 & 42.20 / 98.04 & 43.29 / 100.82 & 40.07 / 144.65 & 42.99 / 133.68 & 42.94 / 180.02\\
+256 & 39.89 / 62.46 & 40.27 / 58.68 & 40.45 / 60.64 & 38.94 / 61.22 & 38.96 / 61.60\\
+\bottomrule
+\end{tabular}
+\caption{Exploratory seed-883 Metal timings on the same M5. Cells give median / p95 milliseconds.}
+\label{tab:metal}
+\end{table}
+
+On Metal, the cap is 8.05\% slower than fixed top-$k$ by median at the shorter prefix. At the longer prefix it is 0.45\% faster with an interval spanning a tie. Its median is higher than both packed controls at both lengths.
+
+\clearpage
+\subsection{Larger-model CPU diagnostic}
+
+The 1.5B FP32 diagnostic compares the selected capped and fixed top-$k$ checkpoints. The first replay was interrupted under memory pressure after one timing round. The completed replay aliases 2.26 GB of identical weights across the variants and keeps their mutable state separate. All 128 argmax and 896 layer-credit checks agree. Maximum absolute logit error is $6.48\times10^{-4}$.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Prefix & Capped median / p95 & Top-$k$ median / p95 & Paired ratio (95\% interval)\\
+\midrule
+64 & 125.87 / 1,988.62 & 142.84 / 2,193.83 & 0.881 [0.763, 1.011]\\
+256 & 114.54 / 1,572.52 & 121.58 / 839.76 & 0.942 [0.853, 1.083]\\
+\bottomrule
+\end{tabular}
+\caption{Qwen2.5-1.5B seed-883 CPU diagnostic in milliseconds. The paired ratio is capped median divided by fixed top-$k$ median.}
+\label{tab:largelat}
+\end{table}
+
+The cap has lower medians in both prefix conditions, with both intervals spanning a tie and variable tails. This timing comparison covers one seed and one comparator. It uses FP32, whereas the 1.5B quality replay uses FP16.
+
+\section{Discussion}
+
+At high retained widths, the cap uses slightly fewer target-layer projection MACs than the packed controls. Whole-model latency also includes memory access, dispatch, and the rest of the decoder. The observed arithmetic difference is too small to infer a whole-model gain from MACs alone.
+
+Allocation and clipping have different effects on the computation. At fixed input and credit, the two adaptive variants share the dispatch mask. The clip changes values within retained tiles, and those changes can propagate to routing inputs in later layers. The 0.5B WikiText-2 result supports reallocating tiles across tokens at the tested budget.
+
+\section{Limitations}
+
+Both sizes share the Qwen2.5 family, and the larger size has a single conversion seed. The shared-weight intervention estimates clipping and allocation at a threshold calibrated for the capped allocator. It does not estimate how a separately optimized unclipped system would perform. The paired data support context-level estimates at both sizes, with only three conversion draws in the primary crossed bootstrap. The two primary timing processes use different seeds, so their between-run differences combine conversion and session effects.
+
+The quality evaluation measures next-token perplexity on public corpora with possible teacher-pretraining overlap. Calibration and validation include both genres. The native backends run on the same 16 GB Apple M5 system and time short, teacher-forced cached decode replays at batch one. These results leave longer contexts, unconstrained generation, batching, and other hardware open.
+
+\section{Conclusion}
+
+The prospective Qwen2.5 benchmark misses the joint quality and latency target. Adaptive allocation improves WikiText-2 quality at 0.5B. Removing the cap preserves exact group skipping and the prefix arithmetic guarantee.
+
+\clearpage
+\appendix
+\section{Reproducibility details}
+
+The study uses pinned Qwen checkpoints at revisions \href{https://huggingface.co/Qwen/Qwen2.5-0.5B/tree/060db6499f32faf8b98477b0a26969ef7d8b9987}{\texttt{060db64}} and \href{https://huggingface.co/Qwen/Qwen2.5-1.5B/tree/8faed761d45a263340a0528343f099c05c9a4323}{\texttt{8faed76}}, with PyTorch 2.15.0 and Transformers 5.24.0. The code and records live under \texttt{connection\_research/validation/modern} in the experiment workspace. The experiment reports token and corpus fingerprints, checkpoint hashes, per-context losses, fit records, and individual timing samples. The local protocol and selection manifests record the frozen settings. The SHA-256 of the protocol is
+\begin{center}
+\footnotesize\texttt{ccddf884de0c98aae6c0a70dd176a8bacadfdc109f6dccfe42638f7c9bc222cc}.
+\end{center}
+
+The routing-energy sketch dimension is 24. Calibration sets the gain to 16 times the sampled 99th percentile magnitude of teacher features divided by the standard deviation of raw router scores with a small denominator floor. Threshold selection uses validation demand targets of 0.95, 1.10, and 1.25 times the nominal tile count, capped below the group count. Router readout refits compare penalties 0.01, 0.05, and 0.25 with a no-update option. The packed controls use 16 distillation steps at learning rate $4\times10^{-4}$. The hybrid considers affine ranks of 96 and 192.
+
+\texttt{experiment.py} and \texttt{controls.py} implement the conversions. \texttt{summarize.py} reconstructs the paired estimates from the frozen results. \texttt{native\_latency.py} and \texttt{native\_metal\_latency.py} run the two backends. Execution commands, artifact locations, and model hashes are recorded in the experiment README. Timing reports include the compiler settings, case IDs, order seeds, parity outcomes, and raw observations.
+
+{\small
+\begin{thebibliography}{10}
+\setlength{\itemsep}{.22em}
+
+\bibitem{qwen}
+Qwen (An Yang et al.).
+\href{https://arxiv.org/abs/2412.15115}{Qwen2.5 Technical Report}.
+arXiv:2412.15115, 2024.
+
+\bibitem{glu}
+Noam Shazeer.
+\href{https://arxiv.org/abs/2002.05202}{GLU Variants Improve Transformer}.
+arXiv:2002.05202, 2020.
+
+\bibitem{cats}
+Donghyun Lee, Je-Yong Lee, Genghan Zhang, Mo Tiwari, and Azalia Mirhoseini.
+\href{https://arxiv.org/abs/2404.08763}{CATS: Contextually-Aware Thresholding for Sparsity in Large Language Models}.
+COLM, 2024.
+
+\bibitem{lopa}
+Maria Lomeli et al.
+\href{https://arxiv.org/abs/2609.31975}{Model Casting and Low-Parameter Gating: Towards More Sparsely Activated FFNs}.
+arXiv:2609.31975, 2026.
+
+\bibitem{prox}
+Jinyi Liu et al.
+\href{https://arxiv.org/abs/2607.27591}{Prox: Training-Free FFN Activation Sparsity via Approximate Intermediate-Channel Salience in LLMs}.
+arXiv:2607.27591, 2026.
+
+\bibitem{cmoe}
+Zehua Pei et al.
+\href{https://aclanthology.org/2026.acl-long.218/}{Analytical FFN-to-MoE Restructuring via Activation Pattern Analysis}.
+ACL, 2026.
+
+\bibitem{remoe}
+Ziteng Wang, Jun Zhu, and Jianfei Chen.
+\href{https://arxiv.org/abs/2412.14711}{ReMoE: Fully Differentiable Mixture-of-Experts with ReLU Routing}.
+ICLR, 2025.
+
+\bibitem{d2d}
+Filip Szatkowski, Bartosz W\'ojcik, Miko{\l}aj Pi\'orczy\'nski, and Simone Scardapane.
+\href{https://arxiv.org/abs/2310.04361}{Exploiting Activation Sparsity with Dense to Dynamic-$k$ Mixture-of-Experts Conversion}.
+arXiv:2310.04361, 2023.
+
+\bibitem{seqtopk}
+Tiansheng Wen et al.
+\href{https://arxiv.org/abs/2511.06494}{Route Experts by Sequence, not by Token}.
+arXiv:2511.06494, 2025.
+
+\bibitem{liar}
+Pingjie Wang et al.
+\href{https://arxiv.org/abs/2407.13331}{Reconstruct the Pruned Model without Any Retraining}.
+arXiv:2407.13331, 2024.
+
+\bibitem{wiki}
+Stephen Merity, Caiming Xiong, James Bradbury, and Richard Socher.
+\href{https://arxiv.org/abs/1609.07843}{Pointer Sentinel Mixture Models}.
+ICLR, 2017.
+
+\bibitem{shakespeare}
+Andrej Karpathy.
+\href{https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare}{Tiny Shakespeare corpus}.
+\texttt{char-rnn} dataset.
+
+\end{thebibliography}
+}
+
+\end{document}

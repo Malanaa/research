@@ -1,0 +1,25 @@
+{
+  "type": "fresh-process checkpoint and held-out tokenizer replay on the same machine",
+  "evidence": "opt350m_conversion.json",
+  "rows": {
+    "teacher": {
+      "recorded_nll": 3.9502700765927634,
+      "replayed_nll": 3.9502700765927634,
+      "absolute_nll_error": 0.0,
+      "scored_tokens": 6144
+    },
+    "anchor": {
+      "recorded_nll": 4.249803473552068,
+      "replayed_nll": 4.249803473552068,
+      "absolute_nll_error": 0.0,
+      "scored_tokens": 6144
+    },
+    "matched_dense": {
+      "recorded_nll": 4.149285455544789,
+      "replayed_nll": 4.149285455544789,
+      "absolute_nll_error": 0.0,
+      "scored_tokens": 6144
+    }
+  },
+  "passed": true
+}

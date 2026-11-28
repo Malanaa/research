@@ -1,0 +1,173 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=.87in,includefoot,footskip=.3in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,caption}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Capped Feed-Forward Routing with Causal Compute Budgets},colorlinks=true,linkcolor=blue!48!black,citecolor=blue!48!black,urlcolor=blue!48!black]{hyperref}
+\definecolor{heading}{HTML}{152C41}
+\titleformat{\section}{\Large\bfseries\color{heading}}{\thesection}{.65em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{heading}}{\thesubsection}{.65em}{}
+\titlespacing*{\section}{0pt}{2.0ex plus .4ex}{.95ex}
+\titlespacing*{\subsection}{0pt}{1.5ex}{.5ex}
+\captionsetup{font=small,labelfont=bf,skip=7pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.55em}
+\setlength{\abovecaptionskip}{7pt}
+\allowdisplaybreaks[1]
+\begin{document}
+
+{\color{heading}\rule{\linewidth}{.65pt}\par}
+\vspace{.45em}
+{\huge\bfseries\color{heading} Capped Feed-Forward Routing\\[.12em] with Causal Compute Budgets\par}
+\vspace{.4em}
+{\large Syed Imam\par}
+{\small November 21, 2026\par}
+\vspace{.4em}
+
+\noindent\textbf{Abstract.}
+We convert four feed-forward networks (FFNs) in OPT-350M by capping independently parameterized ReLU units with a group-level affine score. A causal allocator bounds the leading FFN multiply-accumulates (MACs) at every sequence prefix. A residual fit adjusts existing output weights using the always-active neurons. At the same arithmetic budget, the capped conversion reduces held-out perplexity by 3.35\% on WikiText-2 and 3.49\% on Tiny Shakespeare relative to an output-refit pruned dense model. On WikiText-2, it uses 35.4\% fewer MACs in the converted layers than a validation-selected wider dense control with held-out perplexity within 1\%. The wider control has lower perplexity on Tiny Shakespeare, where fixed top-$k$ also scores better than the cap. On an Apple M5, the capped conversion reduces median latency of the four FFNs by 11.1\% relative to the wider control. Whole-model cached decoding is slightly slower in the same comparison.
+
+\section{Introduction}
+
+A dense Transformer evaluates every FFN neuron on every token, including units with zero ReLU output. Contextual sparsity exploits this variation by predicting which weights to access~\cite{dejavu}. Converting a pretrained network introduces a trade-off among the expressivity of active neurons, the predictability of arithmetic, and the cost of small scattered matrix operations. Compressing the active gating functions can discard useful directions, while independent group decisions can let the requested work vary with the input.
+
+We study a conversion that keeps a separate affine function for each active neuron and adds a shared upper bound within each group. A nonpositive group score makes its contribution exactly zero in the converted FFN. An online credit rule limits cumulative arithmetic, and an output refit uses activations the FFN already computes. Our evaluation asks whether these changes improve quality at equal target-layer arithmetic and whether any advantage carries over to cached decoding against a stronger dense control.
+
+\section{Related work}
+
+Deja Vu predicts contextual sparsity in pretrained large language models~\cite{dejavu}. CMoE partitions pretrained neurons into shared and conditional experts~\cite{cmoe}, and LTE learns threshold-based sparse expert activation~\cite{lte}. LoPA studies low-parameter gating for exact activation zeros~\cite{lopa}. Mixture-of-Depths allocates a fixed capacity across tokens~\cite{mod}. LIAR and model-preserving compression reconstruct removed features and absorb the reconstruction into retained weights~\cite{liar,mpc}. We evaluate the combination of a group cap, causal prefix accounting for tiles, and an affine output residual fit in a pretrained ReLU FFN.
+
+\clearpage
+\section{Method}
+
+\subsection{Capped groups}
+
+Let an FFN take $x\in\mathbb R^d$ and have $m=c+GT$ pretrained hidden units. Retain an always-active core of $c$ units and arrange the rest into $G$ groups of $T$ units. For group $g$, let $s_g(x)=a_g^\top x+\alpha_g-\theta$ denote its affine router score after subtracting the layer threshold. The activation of a unit $i$ in group $g$, before budget enforcement, is
+\begin{equation}
+  h_i(x)=\min\bigl\{[w_i^\top x+b_i]_+,\, [\gamma s_g(x)]_+\bigr\},
+  \qquad [u]_+=\max\{u,0\},\qquad \gamma>0.
+  \label{eq:cap}
+\end{equation}
+If $s_g(x)\leq 0$, every $h_i$ in $g$ is zero, so both weight products for the group can be omitted from the converted computation. Core units use the original ReLU form. Input and output weights start from the teacher and remain trainable as independent parameters.
+
+\subsection{Causal arithmetic bound}
+
+For one layer, let $B$ be the dense control's leading MAC budget per token, $C_0=dG+2dc$ the cost of the scorer and core, and $C_T=2dT$ the cost of one dispatched tile. We require $B\ge C_0$. With zero initial credit, the router adds $B-C_0$ units of credit at each token, visits the highest-scoring positive groups as long as it can pay $C_T$, and carries spare credit forward. Groups excluded by the allocation have zero activation in the budgeted model. Ties use a stable group order.
+
+If $k_j$ groups execute at token $j$, the available credit after token $t$ equals $t(B-C_0)-C_T\sum_{j=1}^{t}k_j$. This quantity is nonnegative after each allocation by construction. Therefore
+\begin{equation}
+  \sum_{j=1}^{t} k_j \leq \left\lfloor\frac{t(B-C_0)}{C_T}\right\rfloor
+  \quad\Longrightarrow\quad
+  t C_0 + C_T\sum_{j=1}^{t}k_j \leq t B .
+  \label{eq:budget}
+\end{equation}
+The bound is per layer and per sequence. Accumulated credit can support a burst on one token. For offline scoring, if $S_j$ is cumulative requested tiles and $L_j=\lfloor j(B-C_0)/C_T\rfloor$, cumulative rejected requests at $t$ are $D_t=\max_{1\leq j\leq t}[S_j-L_j]_+$. The replay subtracts $D_t-D_{t-1}$ from the current requests, with $D_0=0$. This follows from the recurrence $D_t=\max(D_{t-1},S_t-L_t)$ and reproduces the online allocation without observing future tokens.
+
+\subsection{Residual fit in the output projection}
+
+Write the budgeted output as $y_B(x)=U_C h_C(x)+\sum_g U_g h_g(x)+b_o$, where the sum includes only dispatched groups. With teacher outputs $y_\star(x)$, regress $y_\star(x)-y_B(x)$ on standardized core activations with ridge regularization and an intercept. After undoing feature standardization, the correction is $A h_C(x)+a$. Applying $U_C\leftarrow U_C+A$ and $b_o\leftarrow b_o+a$ implements the corrected prediction without an additional projection. The cap and budget determine dispatch in the converted model. Folding reproduces the affine-corrected output in exact arithmetic. The same refit is available to a dense control using all of its retained units.
+
+\clearpage
+\section{Experimental protocol}
+
+\textbf{Model and splits.} We use the public OPT-350M checkpoint~\cite{opt}, pinned at revision
+\href{https://huggingface.co/facebook/opt-350m/tree/08ab08cc4b72ff5593870b5d527cf4230323703c}{\texttt{08ab08c}}.
+The teacher contains 331,196,416 parameters and 24 blocks. We convert FFNs at zero-indexed layers 5, 11, 17, and 23 ($d=1{,}024$, $m=4{,}096$), leaving the rest of the model intact. Distillation uses 24 WikiText-2 contexts, with 16 separate contexts for validation~\cite{wiki}. Fixed held-out tests use 48 WikiText-2 contexts and 32 disjoint Tiny Shakespeare spans~\cite{shakespeare}. Each scores 128 next-token targets under the native tokenizer, for 6,144 and 4,096 targets. The Shakespeare data are first used for test scoring.
+
+\textbf{Fitting and controls.} The 384 core units are selected by teacher activation and output-column importance. The remaining units are grouped by response similarity into 58 tiles of 64. We initialize router scores by regressing sketched teacher group-output energy. The cap uses $\gamma=64$ and fits router and FFN weights on teacher layer inputs and outputs for up to 100 AdamW steps with validation checkpoint selection. The loss includes a router saliency term and, for the cap, an activity penalty. We calibrate the score threshold on WikiText-2 validation activations and apply the strict prefix budget at evaluation. The dense widths of 776, 773, 765, and 762 define the four budgets. Hard top-$k$ shares the grouping and initialization and dispatches five tiles per block on every token. Ridge $\lambda$ is chosen from $\{.002,.01,.05,.25,1\}$ with a no-update option by normalized validation layer error. We also compare with a packed mix of affine and ReLU features and a wider output-refit dense model. The wider model uses the smallest width in the tested grid whose validation perplexity is at most 1\% above the capped model.
+
+\section{Held-out quality}
+
+\begin{table}[!h]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{WikiText-2} & \multicolumn{2}{c}{Tiny Shakespeare}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & PPL & MACs (M) & PPL & MACs (M)\\
+\midrule
+Original OPT-350M & 51.949 & 33.554 & 59.788 & 33.554\\
+Earlier convex gate & 70.092 & 6.292 & 85.892 & 6.235\\
+Pruned and distilled dense & 63.389 & 6.300 & 79.515 & 6.300\\
+Dense with output refit & 62.789 & 6.300 & 78.393 & 6.300\\
+Hard top-$k$ on the same groups & 61.068 & 6.005 & 75.006 & 6.005\\
+Capped, prefix-budgeted & 60.749 & 6.095 & 76.935 & 6.145\\
+\textbf{Capped with folded output refit} & \textbf{60.683} & 6.098 & \textbf{75.661} & 6.145\\
+Packed affine and ReLU split & 61.224 & 6.300 & 75.262 & 6.300\\
+Wider dense with refit ($m=1{,}152$) & 60.459 & 9.437 & 72.628 & 9.437\\
+\bottomrule
+\end{tabular}
+\caption{Full-model next-token perplexity (PPL) and mean leading MACs per token, summed across the four targeted FFNs. MACs include the router projection and exclude elementwise operations, selection, dispatch, attention, and vocabulary projection.}
+\label{tab:quality}
+\end{table}
+
+The folded cap lowers perplexity relative to the equal-budget refit dense control by 3.35\% on WikiText-2 and 3.49\% on Shakespeare. Paired mean differences in negative log-likelihood (cap minus dense) are $-0.0341$ and $-0.0355$ nats/token, with 95\% intervals of $[-0.0452,-0.0231]$ and $[-0.0549,-0.0161]$ from 10,000 paired context resamples. These intervals describe variation across contexts at one conversion seed.
+
+\clearpage
+\subsection{Quality-matched and routed controls}
+
+Among the incumbent and widths 832, 896, 1,024, and 1,152, the first dense control to meet the validation rule had width 1,152 and perplexity 55.437, compared with 55.032 for the folded cap. The held-out WikiText-2 perplexities are within 1\% as point estimates (60.459 dense and 60.683 capped). The cap uses 35.4\% fewer leading MACs in the four target FFNs in this comparison. Wider dense scores 72.628 on Shakespeare, where the cap's perplexity is 4.2\% higher.
+
+At similar arithmetic, the choice of routing mechanism depends on the corpus. The folded cap improves on fixed top-$k$ by 0.0063 nats/token on WikiText-2 (95\% paired interval $[-0.0124,-0.0007]$). Its observed loss on Shakespeare is 0.0087 nats/token higher (95\% interval $[-0.0035,0.0208]$). Hard top-$k$ also uses fewer MACs on both test sets. The same approximate compute budget admits a strong packed affine and ReLU baseline, which improves on refit dense on both tests and slightly outscores the folded cap on Shakespeare.
+
+\section{Cached decoding latency}
+
+We benchmark batch-one cached decode in FP32 on an Apple M5 with one PyTorch thread and one Accelerate thread. Each of eight WikiText-2 cases replays one decode step after a 127-token prefix, with five interleaved rounds and 40 observations per variant. The timed interval includes router scores, tile selection, and weight products. Cache setup, reset, prefix-credit calculation, and sampling are outside it. The harness precomputes the allowance for the final token and measures a cached step with no online credit update. Capped FFNs access only retained tiles, and all controls use packed Accelerate matrix-vector products. In 64 native-versus-reference comparisons, every argmax matches and the worst absolute logit difference is $6.03\times10^{-5}$.
+
+\begin{table}[!h]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Target FFNs ($\mu$s)} & \multicolumn{2}{c}{Full step (ms)}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & p50 & p95 & p50 & p95\\
+\midrule
+Original OPT-350M & 1,929.4 & 2,608.6 & 28.32 & 53.46\\
+Dense with output refit & 406.4 & 447.6 & 26.07 & 32.89\\
+Hard top-$k$ on the same groups & 429.8 & 519.6 & 25.79 & 37.43\\
+Capped, prefix-budgeted & 509.1 & 1,437.6 & 26.98 & 35.74\\
+\textbf{Capped with folded output refit} & \textbf{488.2} & 619.1 & \textbf{26.70} & 38.86\\
+Packed affine and ReLU split & 398.8 & 470.2 & 26.02 & 37.30\\
+Wider dense with refit ($m=1{,}152$) & 549.0 & 1,462.1 & 26.30 & 33.44\\
+\bottomrule
+\end{tabular}
+\caption{Single-host cached decode measurements. Target FFN timing is a separate sequential replay of the four kernels on hidden inputs captured from the same cases.}
+\label{tab:latency}
+\end{table}
+
+The cap reduces median target FFN latency by 11.1\% against wider dense, while median full-step latency is 1.5\% higher and its p95 is higher. At equal arithmetic budget, the output-refit dense model is faster both within the target FFNs and across the whole model. The timing sample supports a pilot comparison on this runtime and leaves the sampling variability of the quantiles unresolved.
+
+\clearpage
+\section{Discussion and limitations}
+
+The equal-budget comparison suggests that reusing a wider bank of pretrained affine gates conditionally is a viable way to improve on width-only all-ReLU compression. The cap guarantees zero contributions for excluded groups in the converted model. The original teacher still gives the lowest perplexity on both tests. The stronger routing and hybrid controls show that multiple ways of preserving teacher information can reach a similar quality and compute range.
+
+Leading MACs quantify a property of four layers. Dispatch, router selection, memory access, and the rest of the decoder all contribute to latency. The converted blocks also keep the full tile bank resident. Reduced per-token arithmetic therefore need not reduce model storage or deliver a comparable whole-model speedup. A prefix guarantee allows bursts and supplies no direct bound on per-token latency.
+
+These experiments cover one 331M-parameter model, four converted blocks, one conversion seed, and two small language-modeling tests. The WikiText-2 test set was previously used to evaluate an earlier conversion. Shakespeare provides a shift in corpus for evaluating the frozen conversion, and possible overlap with the teacher's pretraining data is unknown. The timing is specific to FP32 batch-one CPU decoding. Large-model quality, GPU and batched execution, broader capability tests, and independent reproduction remain open.
+
+\section{Reproducibility}
+
+The accompanying experiment tree contains the conversion, causal replay, output refit, dense-width search, matched native timing harness, and checkpoints. \texttt{REPRODUCE.md} lists run commands. Raw quality and paired resamples are summarized in \texttt{folded/results.json}, wider-control selection is in \texttt{folded/quality\_controls.json}, and native samples and parity are in \texttt{folded/latency.json}. The records include split fingerprints and checkpoint hashes. Four tests cover the prefix and fold implementations. The conversion seed is 883.
+
+{\small
+\begin{thebibliography}{10}
+\setlength{\itemsep}{.25em}
+\bibitem{dejavu} Zichang Liu et al. \href{https://proceedings.mlr.press/v202/liu23am.html}{Deja Vu: Contextual Sparsity for Efficient LLMs at Inference Time}. ICML, 2023.
+\bibitem{cmoe} Zehua Pei et al. \href{https://aclanthology.org/2026.acl-long.218/}{Analytical FFN-to-MoE Restructuring via Activation Pattern Analysis}. ACL, 2026.
+\bibitem{lte} Haizhong Zheng et al. \href{https://doi.org/10.52202/079017-3235}{Learn To be Efficient: Build Structured Sparsity in Large Language Models}. NeurIPS, 2024.
+\bibitem{lopa} Maria Lomeli et al. \href{https://arxiv.org/abs/2609.31975}{Model Casting and Low-Parameter Gating: Towards More Sparsely Activated FFNs}. arXiv:2609.31975, 2026.
+\bibitem{mod} David Raposo et al. \href{https://arxiv.org/abs/2404.02258}{Mixture-of-Depths: Dynamically allocating compute in transformer-based language models}. arXiv:2404.02258, 2024.
+\bibitem{liar} Pingjie Wang et al. \href{https://arxiv.org/abs/2407.13331}{Reconstruct the Pruned Model without Any Retraining}. arXiv:2407.13331, 2024.
+\bibitem{mpc} Jerry Chee, Megan Renz, Anil Damle, and Christopher De Sa. \href{https://arxiv.org/abs/2108.00065}{Model Preserving Compression for Neural Networks}. NeurIPS, 2022.
+\bibitem{opt} Susan Zhang et al. \href{https://arxiv.org/abs/2205.01068}{OPT: Open Pre-trained Transformer Language Models}. arXiv:2205.01068, 2022.
+\bibitem{wiki} Stephen Merity, Caiming Xiong, James Bradbury, and Richard Socher. \href{https://arxiv.org/abs/1609.07843}{Pointer Sentinel Mixture Models}. ICLR, 2017.
+\bibitem{shakespeare} Andrej Karpathy. \href{https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare}{Tiny Shakespeare corpus}. \texttt{char-rnn} dataset.
+\end{thebibliography}
+}
+\end{document}

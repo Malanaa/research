@@ -1,0 +1,138 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=0.86in,includefoot,footskip=24pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,graphicx,xcolor,placeins}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Exact Group Skipping in ReGLU with Shared Convex Gates},colorlinks=true,linkcolor=blue!50!black,citecolor=blue!55!black,urlcolor=blue!50!black]{hyperref}
+\graphicspath{{./}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt}
+\setlength{\textfloatsep}{13pt plus 2pt minus 3pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+\raggedbottom
+\title{\bfseries Exact Group Skipping in ReGLU\\with Shared Convex Gates}
+\author{Syed Imam}
+\date{November 21, 2026}
+\input{results.tex}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Activation sparsity saves work only when the runtime can identify inactive weights before loading them. This paper constrains the gate preactivations in each ReGLU group to convex combinations of a few learned affine scores. Four neurons copy the shared scores, so the group maximum equals their maximum. A nonpositive maximum certifies that both the value and output weight blocks can be skipped. We train the architecture on Fashion-MNIST and byte prediction on Tiny Shakespeare and WikiText-2, and time trained models with a native Apple M5 CPU implementation. \AbstractResults{} These experiments separate exact execution savings from model quality and show the importance of small dense, routed, and low-rank controls.
+\end{abstract}
+
+\section{Introduction}
+
+A feed-forward network can store more weights than it uses for a particular input. ReLU gates make this possible because a negative preactivation kills its contribution exactly. An implementation still has to discover the zeros and map them to contiguous work that a kernel can avoid. Merely observing many scalar zeros after a full matrix multiply provides a weak guarantee of latency improvement.
+
+The proposed change places a constraint on how the gate weights connect to the inputs. Each contiguous group has a few shared affine gates. Every other gate in that group is a convex combination of those scores, while the value and output connections remain independently learned. A comparison across the shared scores then determines exactly whether the entire group is inactive. The same score projection supplies the decision and the input to the gates of the active groups.
+
+There are two different questions. First, can a kernel exploit the constraint to accelerate evaluation of a fixed checkpoint? Second, does the trained model offer a better quality and latency tradeoff than the best alternative at the targeted operating point? We answer the first with full and skipping execution of identical weights. We answer the second with width-matched dense models, smaller dense models, fixed top-two routing, and a signed low-rank gate control. The signed control has the same learned parameter count and starts from the same effective gate, but must evaluate all mixed gates before determining whether a group is inactive.
+
+\section{Method}
+
+\subsection{ReGLU with shared convex gates}
+
+Let the input be \(x\in\mathbb{R}^{d}\) and let the hidden width be \(GT\), with \(G\) groups of \(T\) neurons. Ordinary ReGLU \cite{shazeer2020} computes the product of a rectified affine projection and a linear value projection, then applies an output projection. In group \(g\) we instead compute
+\begin{align}
+s_g &= A_gx+b_g, & s_g&\in\mathbb{R}^{r},\\
+z_g &= P_gs_g, & P_g&\in\mathbb{R}^{T\times r},\\
+y(x) &= \sum_{g=1}^{G} D_g\bigl(\operatorname{ReLU}(z_g)\odot U_gx\bigr).
+\end{align}
+Every row of \(P_g\) is nonnegative and sums to one. Its first \(r\) rows are the rows of the identity matrix. The remaining rows are softmaxes of learned logits. The matrices \(U_g\in\mathbb{R}^{T\times d}\) and \(D_g\in\mathbb{R}^{d\times T}\) have no group-internal tying. The effective affine gate is \(P_g A_g x+P_g b_g\), a rank-at-most-\(r\) parameterization within a group.
+
+\paragraph{Exact inactivity.}
+For every \(i\), \((P_gs_g)_i\leq\max_j(s_g)_j\) because the row forms a convex average. The identity rows attain that maximum. Hence
+\begin{equation}
+\max_i (z_g)_i=\max_j(s_g)_j,
+\qquad
+\operatorname{ReLU}(z_g)=0\quad\Longleftrightarrow\quad \max_j(s_g)_j\leq 0.
+\label{eq:certificate}
+\end{equation}
+The inactive group contributes the zero vector independently of its value and output weights. A group with a positive gate may still contribute zero, for example by cancellation in \(D_g\). The equivalence in Eq.~\eqref{eq:certificate} concerns gate activity. In real arithmetic, skipping inactive groups preserves the output of the same trained block. Implementations with different floating-point accumulation orders have rounding differences.
+
+\paragraph{Cost.}
+For one input with \(k\) active groups, the leading multiply-add count is
+\[
+dGr + kT(2d+r).
+\]
+The full path uses the same expression with \(k=G\). The formula includes the projected scores, two large active matrix products, and coefficient mixing. It leaves out bias addition, the nonlinearities, selection, and dispatch. The learned parameter count, excluding surrounding layers, is \(Gr(d+1)+G(T-r)r+2dGT\). A float32 implementation that streams all packed anchors and the touched groups accesses \(4[Gr(d+1)+kT(2d+r)]\) weight bytes in that idealized accounting. The stored model includes all groups. Actual off-chip traffic depends on reuse and cache residency.
+
+\subsection{Training for a mean activity budget}
+
+The tensor reference evaluates all groups in training. Let \(m_{ng}=\max_j (s_{ng})_j\) for vector \(n\), and define a soft activity estimate \(a_{ng}=\sigma(m_{ng}/\tau)\). Write \(\bar a_g\) for its average over the vectors in the batch and \(\bar a\) for the average over groups. The objective adds
+\[
+\lambda_t[\bar a-k_0/G]_+ + \gamma_t\operatorname{Var}_g(\bar a_g)
+\]
+to the task loss. Both terms ramp after a warmup. We use \(r=4\), \(G=16\), \(k_0=2\), and \(\tau=0.15\) in the trained main experiments. The final activity and balance weights are 1 and 0.025 for vision and 2 and 0.01 for the standard text runs. The strict small-text variant increases the activity weight to 8. This targets mean activity. It does not cap the number of active groups on an individual example. Without the sparsity penalty, even moderately sparse individual gates can leave almost every group active. For illustration, independent symmetric anchor scores would activate a fraction \(1-2^{-r}\) of groups.
+
+\paragraph{Controls.}
+The fixed top-two model uses a separate affine router and ordinary ReGLU features within each selected group. Selected groups are scaled by twice the sigmoid of their router score. The signed control retains the one-hot rows and replaces the remaining softmax mixtures by signed learned coefficients. It initializes those coefficients to the convex model's initial softmax values and uses the actual maximum mixed gate in the same budget objective. In its native sparse path, the small mixing operation runs for every group before deciding which value and output matrices to load. This separates the effect of the convex restriction from low-rank gate factorization and group skipping.
+
+\section{Related work}
+
+Conditional computation with a separate expert router predates this work \cite{moe,remoe}. ReMoE uses ReLU in a differentiable router to vary the number of active experts. The shared score here is part of the ordinary gate itself. With one shared score per group, the layer reduces to a ReLU-weighted sum of linear expert maps. With multiple shared scores, its neurons can have distinct gates within the same group.
+
+Prior work induces sparse gates directly in FFNs. ProSparse ramps activation sparsity pressure during training \cite{prosparse}. Low-parameter gating reduces native gate projection cost and exploits exact activation zeros to skip value and output work \cite{lopa}. SGA-Sparse trains native SwiGLU scores as a top-\(k\) router \cite{sgasparse}. SVD-based predictors estimate native gate activity and validate predicted positives \cite{svdp}. WIDE learns token-dependent masks for hardware-aligned tiles \cite{wide}. The proposed distinction is the convex group-local factorization and the tight zero test before calculating the remaining mixed gates. It shares the broader goals of these methods.
+
+There is also prior work on avoiding zero ReLU computations. Mixture-of-Rookies clusters neurons and predicts likely zeros from inexpensive dot products \cite{rookies}. ConvReLU++ uses a bound from reference input patches to certify zero convolution outputs \cite{convrelu}. Here the affine weights are trained to satisfy a group constraint that supplies an exact test on the current input. Polar Sparsity identifies the growth of the union of active feed-forward weights at larger batch sizes \cite{polar}. We measure that union and use optimized dense matrix multiplication as a batched control. The claims concern this specific architecture and measurements; related work establishes both conditional routing and exact zero skipping more broadly.
+
+\section{Experimental protocol}
+
+\paragraph{Data and models.}
+Fashion-MNIST \cite{fashion} uses 20,000 training images, a separate 3,000-image validation sample, and the 10,000 official test images. Each model uses normalized pixels, a ReGLU update, a residual, and a classifier. The hidden width is 1,024 for the wide models. The smaller dense widths are 64 and 107. Models train for five epochs.
+
+The byte prediction experiments use two pre-normalized causal Transformer blocks, 64-byte contexts, a learned position embedding, and a next-byte head. Tiny Shakespeare uses contiguous 90/5/5 splits aligned to newlines \cite{shakespeare}. The width-128 run trains for 500 updates. The width-512 replication trains for 750 updates, with an eight-head attention layer and 128 neurons per group. WikiText-2 raw uses the official train, validation, and test splits \cite{merity}. Its model has width 256, four attention heads, 64 neurons per group, and trains for 1,000 updates. It uses a fixed 256-byte alphabet. Validation and test windows are spaced across the official splits, with 16,384 validation and 65,536 test byte targets per fit. The text batch size is 16 contexts. The 750- and 1,000-update runs use matching AdamW schedules across all methods within each dataset and width. All main suites use three seeds.
+
+\paragraph{Baselines and selection.}
+Wide dense models match hidden width and narrow dense text models match the number of units activated by top-two routing. A second narrow dense control on Fashion-MNIST and WikiText-2 approximates the anchor layer's leading arithmetic at two active groups. The no-pressure and strict-pressure anchor variants show how training changes occupancy. Vision selects by validation accuracy with an activity budget for the sparsity-trained method. Text selects minimum validation loss, using only full-pressure checkpoints for methods with a budget. Model selection uses no test scores.
+
+\paragraph{Measurement.}
+Training uses float32 on the local Apple M5 through PyTorch MPS. Latency uses float32 on the M5 CPU with one PyTorch and one Accelerate thread. Native dense uses packed Accelerate BLAS, while the conditional native paths load group-contiguous matrices. Batch-one native FFN latency includes score projection, selection, and the active operations. Cached next-byte decoding also includes position and token embeddings, key/value updates, attention to the 64-byte context, residuals, and the output head. The prior 63 positions are prefetched outside timing. Timing omits token sampling and tokenization. Each checkpoint replays 128 held-out inputs five times after warmup with shuffled input and method order. Results give the median of checkpoint-level p50 and p95 latencies.
+
+We also time isolated FFN work over multiple vectors from real held-out prompts. Batch sizes are 1, 4, 16, and 64. Both the layer execution path and the source of rows matter: independent prompts and contiguous prefill rows produce different activity unions. The evaluated paths include packed full GEMM, group-packed sparse execution, and the batch-one executor replayed over a batch. Batch results are diagnostic CPU timings of trained feed-forward blocks.
+
+\section{Results}
+
+\MainResults{}
+
+\input{tables.tex}
+\FloatBarrier
+
+\section{Discussion}
+
+\DiscussionResults{}
+
+The certificate makes a concrete systems guarantee within the constrained architecture. It cannot guarantee that the gate constraint or training objective preserves quality relative to a conventional model. Small dense baselines are essential: an accuracy and speed comparison to the expanded layer alone confounds the value of conditional computation with the value of reducing the effective width. Likewise, a signed low-rank layer can still evaluate small mixed gates and skip large inactive matrices. The convex test saves that small all-group pass, while the change in the set of trainable gates can also affect quality and group utilization.
+
+Both memory traffic and fixed runtime overhead shape the gains. Weight reads saved within large feed-forward layers may contribute little in a model dominated by attention and the surrounding computation. Batch-wide execution introduces a second tradeoff: a single large matrix product reuses weights across inputs, while a sparse dispatcher groups, reads, and scatters vectors. The appropriate comparison is whole-model time at the desired batch size, quality, and latency percentile.
+
+\paragraph{Limitations.}
+These are short, from-scratch, small-model runs on one device. Byte-level perplexity is comparable only within the same corpus and tokenization. The study does not evaluate production language models, distribution shift, or trained GPU sparse kernels. The auxiliary QNNPACK check covers dynamic int8 FFNs in one CPU backend. Three seeds describe variation but provide limited evidence for small differences. The top-two comparator is a particular lightweight router, and the signed control is a matched ablation rather than a reproduction of LoPA. The static-group diagnostic is post hoc with validation-selected groups and no fine-tuning. It quantifies how much a particular checkpoint relies on input-dependent selection, rather than estimating the best possible static model.
+
+\section{Conclusion}
+
+Shared convex gates give a tight group inactivity condition for ReGLU and permit exact skipped execution with the same weights. The trained experiments show where that condition translates to CPU latency and where stronger baselines remove the apparent model advantage. \ConclusionResults{}
+
+\paragraph{Reproducibility.}
+The companion artifacts retain source, checkpoint weights, per-seed quality and occupancy records, all timing samples, dataset checksums, and commands for analysis and PDF generation. Native test cases check zero thresholds, convex and signed gate behavior, and agreement with the PyTorch reference. The trained model timing checks native logits against reference evaluation, including cached decode. No cloud compute was used.
+
+\clearpage
+\begin{thebibliography}{99}
+\small
+\bibitem{shazeer2020} N. Shazeer. GLU Variants Improve Transformer. arXiv, 2020. \href{https://arxiv.org/abs/2002.05202}{arXiv:2002.05202}.
+\bibitem{moe} N. Shazeer et al. Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer. ICLR, 2017. \href{https://arxiv.org/abs/1701.06538}{arXiv:1701.06538}.
+\bibitem{remoe} Z. Wang, J. Zhu, and J. Chen. ReMoE: Fully Differentiable Mixture-of-Experts with ReLU Routing. ICLR, 2025. \href{https://arxiv.org/abs/2412.14711}{arXiv:2412.14711}.
+\bibitem{prosparse} C. Song et al. ProSparse: Introducing and Enhancing Intrinsic Activation Sparsity within Large Language Models. COLING, 2025. \href{https://arxiv.org/abs/2402.13516}{arXiv:2402.13516}.
+\bibitem{lopa} M. Lomeli et al. Model Casting and Low-Parameter Gating: Towards More Sparsely Activated FFNs. arXiv, 2026. \href{https://arxiv.org/abs/2609.31975}{arXiv:2609.31975}.
+\bibitem{sgasparse} R. Yin and S. Li. SGA-Sparse: Training Native SwiGLU Gates for Activation-Sparse and Low-Bit LLMs. arXiv, 2026. \href{https://arxiv.org/abs/2611.11223}{arXiv:2611.11223}.
+\bibitem{svdp} G. Serbin et al. SVD Contextual Sparsity Predictors for Fast LLM Inference. arXiv, 2026. \href{https://arxiv.org/abs/2603.14110}{arXiv:2603.14110}.
+\bibitem{wide} H. Hu et al. WIDE: Boosting Adaptive LLM Inference via Token-level Dynamic Width Pruning. arXiv, 2026. \href{https://arxiv.org/abs/2607.28418}{arXiv:2607.28418}.
+\bibitem{rookies} D. Pinto, J.-M. Arnau, and A. Gonz\'alez. Mixture-of-Rookies: Saving DNN Computations by Predicting ReLU Outputs. Microprocessors and Microsystems, 2024. \href{https://doi.org/10.1016/j.micpro.2024.105087}{doi:10.1016/j.micpro.2024.105087}.
+\bibitem{convrelu} R. Kong, Y. Li, Y. Yuan, and L. Kong. ConvReLU++: Reference-based Lossless Acceleration of Conv-ReLU Operations on Mobile CPU. ACM MobiSys, 2023. \href{https://yuanchun-li.github.io/static/files/MobiSys23_ConvReLU++.pdf}{Author's copy}.
+\bibitem{polar} S. Shrestha, B. Settlemyer, N. Dryden, and N. Reddy. Polar Sparsity: High Throughput Batched LLM Inferencing with Scalable Contextual Sparsity. NeurIPS, 2025. \href{https://arxiv.org/abs/2505.14884}{arXiv:2505.14884}.
+\bibitem{fashion} H. Xiao, K. Rasul, and R. Vollgraf. Fashion-MNIST: a Novel Image Dataset for Benchmarking Machine Learning Algorithms. arXiv, 2017. \href{https://arxiv.org/abs/1708.07747}{arXiv:1708.07747}.
+\bibitem{shakespeare} A. Karpathy. Tiny Shakespeare corpus, distributed with char-rnn. \href{https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare}{GitHub source}.
+\bibitem{merity} S. Merity, C. Xiong, J. Bradbury, and R. Socher. Pointer Sentinel Mixture Models. ICLR, 2017. \href{https://arxiv.org/abs/1609.07843}{arXiv:1609.07843}.
+\end{thebibliography}
+\end{document}

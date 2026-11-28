@@ -1,0 +1,169 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Elastic Verified Inference on Qwen2.5-0.5B},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.55em}
+\widowpenalty=8000
+\clubpenalty=8000
+\newcommand{\E}[1]{\csname ev:#1\endcsname}
+\input{numbers.tex}
+
+\begin{document}
+\begin{center}
+{\small UNSUBMITTED RESEARCH DRAFT\par}
+\vspace{.6em}\hrule height .65pt\vspace{.9em}
+{\LARGE\bfseries Elastic Verified Inference on Qwen2.5-0.5B\\[.18em] A Cost-Frontier Study of Sparse SwiGLU Drafts\par}
+\vspace{.8em}
+{\large Syed Imam\par}
+\vspace{.7em}\hrule height .65pt
+\end{center}
+
+\begin{abstract}
+We test whether sparse feed-forward routes inside an immutable language model can draft cheaply enough to accelerate exact speculative generation. A Qwen2.5-0.5B target verifies proposals from ordinary SwiGLU features retained in twelve decoder blocks. Target verification starts from the canonical KV prefix, while the draft writes a private temporary suffix. Development searches retained width and draft horizon. On \E{holdN} frozen requests, the selected sparse draft delivers \E{holdSpeed} committed tokens/s versus \E{directSpeed} for the development-selected direct implementation, a throughput ratio of \E{holdRatio} (paired 95\% interval [\E{holdLo}, \E{holdHi}]). Installed prompt lookup delivers \E{lookupSpeed} tokens/s. Complete greedy outputs agree on the paired runs. Synthetic enumeration checks the stochastic law, and real-model smoke tests audit resumed target logits. Mechanism replays examine a verifier-supervised menu, reserved work, fragmented dispatch, a restricted draft head, and copy-on-write storage. The CPU pilot finds a negative cost frontier for the evaluated sparse drafts. Sharing storage at fork reduces the initial copy, while appending in the underlying contiguous cache materializes a private copy.
+\end{abstract}
+
+\section{Introduction}
+An exact verifier can separate proposal quality from final target fidelity. A sparse draft can be wrong often and still preserve the target distribution if verification uses its actual proposal probabilities and repairs rejections correctly. The relevant question is whether the proposal is cheap enough and its successes frequent enough to pay for the work of both models. Activation sparsity alone only counts a subset of this work.
+
+Elastic Verified Inference combines a target-derived draft menu, a target KV prefix with temporary suffixes, and a causal work ledger. We study complete generated continuations on one CPU and keep acceptance, cost, and fidelity separate. The primary question is whether the best measured sparse draft improves aggregate committed output throughput over the strongest measured direct path. A second set of development comparisons studies what allocation, storage, and dispatch contribute.
+
+\section{Prior work}
+Speculative decoding already establishes exact sampling by combining a proposal draw, target verification, correction from positive excess, and an optional bonus token \cite{leviathan,chen}. Target-derived drafts include LayerSkip and T2D. DistillSpec aligns a draft with the target, and NarrowSpec narrows draft hidden width \cite{layerskip,t2d,distill,narrow}. Our draft prunes selected FFN channels and leaves the target residual stream and retained SwiGLU features intact.
+
+CAS-Spec and Learning to Draft already choose draft variants or horizons based on acceptance and execution cost \cite{cas,learning}. H-Spec uses target KV without maintaining a persistent drafter KV cache, and Vegas uses verifier evidence to steer sparse attention \cite{hspec,vegas}. SeqTopK considers sequence-level adaptive expert allocation \cite{seqtopk}. We evaluate a particular combination of FFN routing, exact verification, and charged work. The accompanying related-work record covers software compatibility and other close precedents.
+
+\clearpage
+\section{Immutable target and temporary proposals}
+
+\textbf{Target.}
+We use the pinned base Qwen2.5-0.5B checkpoint \cite{qwen}, with FP32 weights and KV on CPU and PyTorch scaled dot-product attention. Prefill and verification use the same full target. Drafts substitute selected FFNs for odd zero-indexed blocks. Separate packed weights hold the selected gate and up rows and corresponding down columns. A retained feature is $\operatorname{SiLU}(w^\top x)(u^\top x)$, with the pretrained biases where present. The proposal does not use a signed activation cap. We rank features by calibration activation energy weighted by the squared norm of their output columns. Nested compact routes share one packed bank. The dynamic control uses a shared affine group score with fixed top-$k$ or a positive threshold plus an instantaneous tile cap.
+
+\textbf{Cursor and verification.}
+A state contains canonical target KV entries for a verified prefix and the target logits after that prefix. A correction or bonus token may already be visible in the output while still pending in the cache. At the next round, the pending token is processed on the relevant temporary branch. The draft forks the canonical prefix, processes the pending token if present, and samples or selects a block. The target independently forks the canonical prefix and scores the pending token and proposals in one call. Verification keeps the target-computed KV for accepted positions, truncates rejected positions, and leaves any new correction or bonus token pending. At return, the cache cursor and optional pending token reconstruct the entire emitted sequence. On the first round, the first proposal uses already available exact target logits. We exclude this guaranteed position from conditional acceptance estimates.
+
+\textbf{Sampling.}
+The route and maximum horizon are chosen using information available before drawing the block. At a candidate prefix let $p$ and $q$ be the normalized target and actual proposal distributions after the specified temperature and optional top-$k$ transform. The algorithm draws $v$ from $q$ and accepts it with probability $\min(1,p(v)/q(v))$. On rejection, it draws from the normalized positive excess $[p-q]_+$. Summing both output paths gives
+\begin{equation}
+\min\{p(v),q(v)\}+
+\bigl(1-\textstyle\sum_u\min\{p(u),q(u)\}\bigr)
+\frac{[p(v)-q(v)]_+}{\sum_u[p(u)-q(u)]_+}=p(v).
+\end{equation}
+The reject branch has zero mass when the denominator vanishes. The equality composes over accepted prefixes, correction, and the all-accept bonus drawn from $p$. The backend retains the actual proposal probability vectors until verification finishes. Greedy mode compares each proposal with the target argmax and commits a target argmax on rejection. EOS and the output limit stop generation. The identity uses the verifier's conditional probabilities. FP32 batched and sequential target operations can round differently, so real-model agreement is an audit under the stated tolerance. Distributional correctness does not require matching a direct decoder's random draws under a reused seed.
+
+\textbf{Work and policy.}
+For pending indicator $m$ and proposal horizon $h$, reserve at most $m+h-1$ draft positions and $m+h$ target positions before proposing. The ledger debits the realized FFN projection MACs of every computed position, including work for discarded proposals. Credits are earned by emitted tokens, the bank is capped, and truncation never returns work credit. Direct prefill is measured separately from the decode ledger. Once prefill establishes the startup state, the ledger maintains
+\begin{equation}
+\text{charged work through cycle }t \le B_0 + C\,\text{committed tokens through cycle }t,
+\end{equation}
+where $B_0$ is startup credit and $C$ the deposit per committed token. This deterministic bound concerns counted projection work. Timing includes all executed computation and cache handling. With no EOS or length truncation, a horizon of $h$ commits in expectation $1+\sum_{j=1}^{h}\prod_{i=1}^{j}a_i$ tokens, where $a_i$ is acceptance conditional on the first $i{-}1$ candidates passing. The leading one counts the correction or bonus. The learned selector predicts committed tokens and complete cycle time separately from observed route profiles. It ranks supported actions by their ratio.
+
+\clearpage
+\section{Evaluation protocol}
+
+\textbf{Data and workloads.}
+Calibration uses eight authored requests separate from the \E{pilotN} development requests. Development spans conversational, code, and structured output prompts. The frozen test covers \E{holdN} requests arranged in \E{holdClusters} topic clusters and adds reasoning and translation families. The split audit records source identity, text fingerprints, exact token windows, and n-gram overlap. Requests that share authored templates can be correlated, so the held-out bootstrap resamples topics and retains all their methods and requests. Model outputs are complete EOS-terminated or length-limited continuations, with two matched output caps. Held-out prompt lengths range from \E{holdMinPrefix} to \E{holdMaxPrefix} tokens. These are offline single-request replays.
+
+\textbf{Selection.}
+The development sweep combines four retained widths with horizon four, then evaluates the selected width at the remaining horizons. The held-out lock records the static arm, direct baseline, prompt-lookup comparator, sample IDs, and parent hashes before scoring. Both Transformers baselines use the same target and CPU. The installed prompt-lookup configuration uses four candidates with a maximum match length of three tokens \cite{hf}. The primary estimand divides total committed output tokens by total elapsed request time, including prefill and decode. Timing excludes model load, packing, tokenization, correctness replay, and raw log writes. We vary method and case order, run warmups outside scored requests, and report paired percentile intervals on ratios of throughput totals. Component replays diagnose costs and storage separately.
+
+\textbf{Correctness.}
+EVI's test suite includes \E{syntheticN} synthetic tests of sampler identities, enumerated short conditional laws, EOS, rejection, cache transactions, and the work ledger. The real-model smoke runs \E{smokeN} greedy and stochastic cache-check paths and observes a maximum absolute final logit difference of \texttt{\E{smokeLogits}} against full replay after appending any terminal pending token. The sampling paths inspect cache correctness. The exact sampling law is checked through the derivation and synthetic enumeration. The benchmark also verifies complete greedy equality on paired requests and hashes target parameter contents before and after conversion and inference.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.91\linewidth]{frontier.pdf}
+\caption{Development cost frontier. Labels identify retained width and horizon. Acceptance uses inspected nontrivial positions, so it omits the guaranteed first proposal. Horizontal rules show measured direct target execution and installed prompt lookup on the same requests.}
+\end{figure}
+
+\clearpage
+\section{Complete-generation results}
+
+The development sweep contains \E{pilotRows} matched request--method records. The selected fixed draft uses width \E{selectedWidth} and horizon \E{selectedHorizon}. It attains \E{pilotSpeed} committed tokens/s, or \E{pilotRatio} times the strongest development direct baseline. The extra horizons run in a second development phase. The frozen comparison interleaves all four methods within each request.
+
+\begin{table}[H]\centering\small
+\input{pilot_table.tex}
+\caption{Development width and horizon sweep. Conditional acceptance covers positions the verifier inspects and excludes the guaranteed first proposal. The external runtime's cycle acceptance is unavailable in these records.}
+\end{table}
+
+\begin{table}[H]\centering\small
+\input{heldout_table.tex}
+\caption{Frozen comparison on \E{holdN} requests. Intervals resample paired topic clusters.}
+\end{table}
+
+The selected route attains \E{holdRatio} times held-out direct throughput. The upper bound of the paired interval is \E{holdHi}, below parity. Against the tested external comparator, Transformers prompt lookup, the ratio is \E{externalRatio} [\E{externalLo}, \E{externalHi}]. All \E{greedyParity} paired request--method records agree on the entire output. Each method commits \E{holdTokens} tokens. The fixed route inspects and accepts \E{holdTc}\% of nontrivial proposals. It computes \E{holdDraft} draft and \E{holdVerify} target positions per output token. Multiplying by the per-position projection costs gives \E{holdSparseMac}M leading FFN MACs per emitted token, versus \E{holdDirectMac}M for the same-engine direct path, excluding prefill.
+
+\begin{table}[H]\centering\small
+\input{heldout_latency.tex}
+\caption{Descriptive held-out request latencies in milliseconds. TTFT uses the first native committed cycle or stock streamer callback.}
+\end{table}
+
+\clearpage
+\section{Mechanisms and cost floor}
+
+The exploratory mechanism stage uses \E{diagN} development validation requests. It fits the verifier-supervised policy on distinct request IDs using observed fixed-arm cycles from shared target prefixes. The prior route menu was explored on the development set, so this split does not establish independent selection of that menu. Results are a check on these specific implementations.
+
+\begin{table}[H]\centering\small
+\input{mechanisms_table.tex}
+\caption{Mechanism replays. Dynamic group routes are labeled by core size and maximum retained width. Instant and carry use the same candidate routes and recorded FFN work units.}
+\end{table}
+
+\textbf{Controller and dispatch.}
+The verifier-supervised selector reaches \E{learnedSpeed} committed tokens/s versus \E{staticDiag} for the static compact route, ratio \E{learnedRatio} [\E{learnedLo}, \E{learnedHi}]. It takes a direct step in \E{learnedFallback} of \E{learnedCycles} cycles. Direct throughout reaches \E{directDiag} tokens/s. The fixed top-$k$ and threshold FFN controls share the same group bank and scorer at each width. Their changing masks and costs preclude attribution to the controller alone. Fragmenting the identical static subset yields ratio \E{fragmentRatio} [\E{fragmentLo}, \E{fragmentHi}] to compact execution. This isolates fragmentation in these PyTorch dispatch paths.
+
+\textbf{Credit.}
+The initial reservation-cap experiment retains credit in both arms. In a separate matched ablation, either policy can fund a one-token speculative block from a single token deposit. Expiration removes leftover credit from previous cycles. Across \E{creditRows} records including direct, carry reaches \E{creditCarry} tokens/s versus \E{creditNoCarry} for expiration, a paired ratio of \E{creditRatio} [\E{creditLo}, \E{creditHi}]. Both enforce their work invariants. Charges per emitted token are \E{creditCarryWork}M and \E{creditNoCarryWork}M FFN MACs.
+
+\textbf{Fixed cost.}
+At a 256-token cached anchor, median times are \E{targetStep} ms for a target step, \E{draftStep} ms for a sparse draft step, and \E{targetBlock} ms for one four-position verification. The no-head body takes \E{noHead} ms. Setting FFN outputs to zero gives \E{floorMS} ms with attention and the vocabulary head retained. The intervention changes hidden values and measures a component diagnostic. The draft-only vocabulary shortlist reaches \E{shortlistSpeed} tokens/s, ratio \E{shortlistRatio} [\E{shortlistLo}, \E{shortlistHi}] to the static path. Across held-out requests, drafting and verification occupy \E{holdDraftMS} and \E{holdVerifyMS} ms per emitted token. The cycle-time residual after the logged components is \E{holdResidualMS} ms per token, which includes acceptance bookkeeping.
+
+\textbf{Cache storage.}
+At the 256-token anchor, the canonical state and unmodified fork occupy \E{forkMiB} MiB of unique KV allocations, versus \E{cloneMiB} MiB with a full copy. After four appended draft tokens, unique KV allocation is \E{afterMiB} MiB and agrees with the explicit-copy case. The stock contiguous cache copies the prefix when concatenating the temporary suffix. This explains why fork-time aliasing does not establish a persistent whole-process resident memory gain. Packed route weights also remain allocated even when a step reads only a subset.
+
+\clearpage
+\section{Limitations and decision}
+
+The pilot uses one target, deterministic route calibration, one device, batch one, and FP32. The holdout has a single timing session. The topic bootstrap accounts for authored prompt structure and gives intervals conditional on the measured session. The draft-head and adaptive-policy runs use development cases. The mechanism comparisons are exploratory and their intervals are unadjusted. A larger-model, low-precision, or accelerator study would require its own target contract and direct and speculative controls.
+
+Whole-device resident memory and energy benefits remain unestablished. The platform measurements cover process high-water memory and unique live KV allocations, which answer different accounting questions. The direct-output fidelity claim is limited to the measured greedy sequences and numerical cache tests. Interrupted verification was tested for cache isolation, while physical work during an interrupted call is outside the completed-cycle ledger results.
+
+The tested sparse draft is slower than both direct decoding (H1) and the installed prompt-lookup comparator (H6). The learned selector's development interval includes parity with the static route (H2). The credit-expiration (H3) and matched fragmentation (H4) intervals also include parity. Shared storage reduces fork allocation, and contiguous append removes the savings (H5). The study does not clear the project continuation rule of a 10\% throughput gain over the best fixed draft with a paired interval supporting a gain. The commercial target remains unmet. It requires a separate serving result with service-latency and memory evidence.
+
+\section*{Reproduction}
+The accompanying package contains the pinned target contract, frozen protocol, exact commands, append-only run registry, raw request and cycle traces, exact prompt fingerprints, generated tables, and claim ledger. The separate systems report gives execution and evidence details. All empirically reported values in this manuscript are generated from completed records by \texttt{analyze.py}.
+
+{\small
+\begin{thebibliography}{13}
+\setlength{\itemsep}{.18em}
+\bibitem{leviathan} Yaniv Leviathan, Matan Kalman, and Yossi Matias.
+\href{https://proceedings.mlr.press/v202/leviathan23a.html}{Fast Inference from Transformers via Speculative Decoding}. ICML, 2023.
+\bibitem{chen} Charlie Chen et al.
+\href{https://arxiv.org/abs/2302.01318}{Accelerating Large Language Model Decoding with Speculative Sampling}. arXiv:2302.01318, 2023.
+\bibitem{layerskip} Mostafa Elhoushi et al.
+\href{https://aclanthology.org/2024.acl-long.681/}{LayerSkip: Enabling Early Exit Inference and Self-Speculative Decoding}. ACL, 2024.
+\bibitem{t2d} Shahriar Kabir Nahin et al.
+\href{https://arxiv.org/abs/2610.34103}{T2D: Target-to-Draft Model Pruning \& Adaptation for Efficient Speculative Decoding}. arXiv:2610.34103, 2026.
+\bibitem{distill} Yongchao Zhou et al.
+\href{https://arxiv.org/abs/2310.08461}{DistillSpec: Improving Speculative Decoding via Knowledge Distillation}. ICLR, 2024.
+\bibitem{narrow} Alagappan Valliappan et al.
+\href{https://arxiv.org/abs/2611.23835}{NarrowSpec: Draft Hidden Width Need Not Match the Target in Speculative Decoding}. arXiv:2611.23835, 2026.
+\bibitem{cas} Zhiyuan Ning et al.
+\href{https://arxiv.org/abs/2510.26843}{CAS-Spec: Cascade Adaptive Self-Speculative Decoding for On-the-Fly Lossless Inference Acceleration of LLMs}. NeurIPS, 2025.
+\bibitem{learning} Jiebin Zhang et al.
+\href{https://arxiv.org/abs/2603.01639}{Learning to Draft: Adaptive Speculative Decoding with Reinforcement Learning}. ICLR, 2026.
+\bibitem{hspec} Weifan Jiang et al.
+\href{https://arxiv.org/abs/2609.24197}{H-Spec: Parallel Speculative Decoding Without a Drafter-Side KV Cache}. arXiv:2609.24197, 2026.
+\bibitem{vegas} Yikang Yue, Yuqi Xue, and Jian Huang.
+\href{https://proceedings.mlr.press/v306/yue26a.html}{Vegas: Self-Speculative Decoding with Verification-Guided Sparse Attention}. ICML, 2026.
+\bibitem{seqtopk} Tiansheng Wen et al.
+\href{https://arxiv.org/abs/2511.06494}{Route Experts by Sequence, not by Token}. arXiv:2511.06494, 2025.
+\bibitem{hf} Hugging Face.
+\href{https://huggingface.co/docs/transformers/main/en/assisted_decoding}{Transformers assisted decoding documentation}, prompt lookup decoding.
+\bibitem{qwen} Qwen (An Yang et al.).
+\href{https://arxiv.org/abs/2412.15115}{Qwen2.5 Technical Report}. arXiv:2412.15115, 2024.
+\end{thebibliography}
+}
+\end{document}

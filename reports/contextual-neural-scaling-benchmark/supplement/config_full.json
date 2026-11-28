@@ -1,0 +1,10 @@
+{
+  "seeds": [11,22,33,44,55], "pilot_seed": 999,
+  "tasks": ["f1","f2","f3","f4","f5","f6"],
+  "sizes": {"train":4096,"val":1024,"iid":4096,"scale025":4096,"scale4":4096,"corr_pos":4096,"corr_neg":4096,"probe":4096},
+  "eps": 0.000001, "dimension":8,
+  "ridge_lambdas": [0,0.0001,0.01], "learning_rates":[0.0003,0.001,0.003],
+  "max_updates":600,"batch_size":256,"eval_every":50,"patience":4,
+  "threads":1,"device":"cpu", "latency_warmup":30,"latency_repeats":7,"latency_iterations":50,
+  "budget_minutes":45
+}

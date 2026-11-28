@@ -1,0 +1,23 @@
+{
+  "python": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 21.0.0 (clang-2100.1.1.101)]",
+  "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "processor": "Apple M5",
+  "physical_memory_bytes": 17179869184,
+  "torch": "2.15.0",
+  "numpy": "2.5.5",
+  "device": "cpu",
+  "neural_dtype": "float32",
+  "direct_dtype": "float64",
+  "threads": 1,
+  "interop_threads": 1,
+  "cuda_available": false,
+  "mps_available": true,
+  "accelerator_memory": "unavailable: CPU execution",
+  "rss_procedure": "psutil process RSS every 10ms during fit, plus endpoints; includes runtime and allocator caches",
+  "latency_procedure": "CPU perf_counter_ns, inference_mode, feature construction included, no dtype conversion inside timed calls; warmup then repeated blocks; median per-call microseconds",
+  "source_hashes": {
+    "benchmark.py": "9780e30bbbceba78e518fbf85bc0e103c3f1aaea9f983553382b17e074b09451",
+    "core.py": "6a780b3e61f375d53522a2af3808a8ae562e6d929e996b76541d9202c07f7970"
+  }
+}

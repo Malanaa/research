@@ -1,0 +1,34 @@
+{
+  "environment": {
+    "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "processor": "Apple M5",
+    "memory_bytes": 17179869184
+  },
+  "python": "3.14.7",
+  "packages": {
+    "torch": "2.15.0",
+    "numpy": "2.5.5",
+    "matplotlib": "3.11.2",
+    "pyarrow": "26.0.1",
+    "transformers": "5.24.0",
+    "safetensors": "0.8.0",
+    "tokenizers": "0.23.3"
+  },
+  "benchmark_source_sha256": {
+    "frontier/measure.py": "5de99d1ad85a7a26119e4bbdbafa770b2c1e5f42f97d0a81ab2299bcba0ced7e",
+    "frontier/protocol.json": "5af657dc84ea7d65aa4d929470534db5e6feaada126289594075686e255352a5",
+    "frontier/summarize.py": "bae0523d47bbf1264b89ef5b7a15edf9901723a8080fb12a1bf4a40337ba7100",
+    "gpu/benchmark.py": "db7ca386aa816cff30b651d75347df2db44435c37751c2a584bb6438bd797eaa",
+    "gpu/check.py": "9edcad8ebda410b486127742963664abe8e13521f9fb0b6778825449b1e07653",
+    "gpu/decode.py": "fb42123ca391ef7c3c1a956e1026620cd86162ddedbff71fd50cf32f19285e91",
+    "gpu/frontier.py": "ddc6b7a74768098e6ef14946f54284158c139d553c671cf14834b575a7c75aca",
+    "gpu/skip.metal": "8cf839091bc104be3f3e7e3218ceb48d0f99dc48b4236f398cb56abf26239253",
+    "gpu/summarize.py": "c55cb0852f5a645dc293936d37308eec5c3c36459c513d4619968969e7d0d8ca",
+    "pretrained/convert_opt.py": "17391e8f446c1fae9698e7eaa9f64fd284b35e3e8895e0fc5acd9180cba56efd",
+    "pretrained/verify_opt.py": "f5246d1db40d8dec803950eb1014401dd703f0f75d4a2d4cc54508f93f66d317",
+    "quantization/check_quantized.py": "a7ad447aaf9fafc540761d0727daf7440e14ef4ef4b3c85a8898ae0721b6d4b9",
+    "reproduction/audit_archive.py": "5156c7b7d962a3aabe57c182ec0a786755410f9d48e9e472973e4fe3e12537fa",
+    "reproduction/retrain_archive.py": "e054c3ed6d35907c427a2b1bfd9d50c21d105110f8e7a60e71ffe5f0a3723a16"
+  }
+}

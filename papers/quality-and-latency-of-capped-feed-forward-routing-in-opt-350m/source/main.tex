@@ -1,0 +1,321 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,float,graphicx,xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[pdfauthor={Syed Imam},pdftitle={Quality and Latency of Capped Feed-Forward Routing in OPT-350M},colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.6em}
+\widowpenalty=8000
+\clubpenalty=8000
+\setlength{\intextsep}{12pt plus 3pt minus 3pt}
+\newcommand{\relu}[1]{\left[#1\right]_+}
+\newcommand{\nll}{\mathrm{NLL}}
+
+\begin{document}
+
+\begin{center}
+{\small PREPRINT\par}
+\vspace{.7em}
+\hrule height .65pt
+\vspace{.9em}
+{\LARGE\bfseries Quality and Latency of Capped Feed-Forward\\[.15em] Routing in OPT-350M\par}
+\vspace{.9em}
+{\large Syed Imam\par}
+\vspace{.2em}
+{\small November 22, 2026\par}
+\vspace{.7em}
+\hrule height .65pt
+\end{center}
+
+\begin{abstract}
+We convert 12 of 24 pretrained feed-forward networks (FFNs) in OPT-350M using a shared group activation cap and a causal arithmetic budget. We compare the conversion with fixed top-$k$ routing on the same neuron groups, a packed affine--ReLU hybrid, and a refit dense control. At a common nominal FFN width of 2,560, capped routing reduces test perplexity relative to fixed top-$k$ by 1.84\% on WikiText-2 and 2.13\% on Tiny Shakespeare. The cap selected under a 5\% validation margin exceeds the teacher's test perplexity by 6.91\% and 11.87\%, respectively. In a post-hoc sensitivity analysis, a wider cap reduces median whole-model cached decode latency by 3.3--4.7\% relative to the packed hybrid across two CPU timing sessions and two prefix lengths. Its observed perplexity is 0.58\% higher on WikiText-2 and 1.37\% lower on Shakespeare than the hybrid's. At the same wider width, the cap lowers WikiText-2 perplexity relative to top-$k$ but ties its median latency at the shorter prefix. The results support a quality advantage at tight FFN arithmetic budgets and a local latency advantage over the hybrid. The joint target of near-teacher quality and a consistent latency gain against both controls remains unmet.
+\end{abstract}
+
+\section{Introduction}
+
+A dense decoder evaluates all FFN units for each generated token. Conditional computation can reduce the number of weight products, especially when inputs differ in which pretrained features they use \cite{dejavu,teal}. Whether this improves deployment depends on the size of the quality loss and the wall-clock cost of routing, weight access, and operations outside the FFN.
+
+We study a post-training conversion of the OPT-350M ReLU FFN \cite{opt}. Each routed group has a shared activation ceiling tied to a cheap affine score. A causal credit rule bounds the cumulative leading arithmetic at every prefix. A residual fit adjusts output weights using core units that already execute. We convert half of the decoder's FFNs and ask whether the resulting model improves on strong compressed alternatives in both held-out next-token quality and whole-model cached decode latency.
+
+Fixed top-$k$ uses the same grouped teacher initialization, scoring targets, and type of output refit as the cap. Packed dense and affine--ReLU controls are fitted within the same width grid. We report a common-width comparison and an independently selected width for each family. The timing replays consecutive cached tokens and includes the online budget update.
+
+\clearpage
+\section{Related work}
+
+\textbf{Conditional FFNs.} Deja Vu exploits contextual sparsity in pretrained language models and measures wall-clock inference \cite{dejavu}. TEAL uses activation magnitudes for training-free weight-product skipping in other decoder families \cite{teal}. CMoE partitions pretrained neurons into shared and routed experts \cite{cmoe}. LTE uses threshold-based expert selection \cite{lte}, and ReMoE uses a rectified score as an expert mixing weight \cite{remoe}. LoPA studies sparse gates that permit skipping weight products \cite{lopa}. Here the rectified group score acts as a ceiling on independently parameterized ReLU units.
+
+\textbf{Adaptive capacity and reconstruction.} D2DMoE varies expert count with the input \cite{d2d}. Mixture-of-Depths uses a fixed capacity to route tokens through transformer computation \cite{mod}. SeqTopK studies sequence-wide allocation and an online rule based on historical routing scores \cite{seqtopk}. The allocator here uses a scalar integer balance of the layer's remaining arithmetic credit and ranks only the current token's eligible groups. Output reconstruction has also been folded into retained weights in pruning and model-preserving compression \cite{liar,mpc}. The present comparison applies a core-based output refit to both routed methods.
+
+\section{Method}
+
+\subsection{Group caps and causal allocation}
+
+Let $x\in\mathbb{R}^d$ be the layer input. A converted FFN keeps $c$ always-active core units and partitions the remaining hidden units into $G$ groups of $T$ units. Group $g$ has an affine score $s_g(x)=a_g^\top x+\alpha_g-\theta$, with layer threshold $\theta$. For a retained group, unit $i$ uses
+\begin{equation}
+ h_i(x)=\min\!\left\{\relu{w_i^\top x+b_i},\,\relu{\gamma s_g(x)}\right\},
+ \qquad [u]_+=\max(u,0),\quad\gamma>0.
+ \label{eq:cap}
+\end{equation}
+The core uses ordinary ReLUs. Nonpositive scores make their groups exactly zero under \eqref{eq:cap}. The budget can reject additional groups, whose activations are also set to zero in the converted model. The native implementation skips both projections for every rejected group. These identities apply to the converted FFN. The conversion changes the teacher's function.
+
+Ignoring elementwise and selection costs, the router and core require $C_0=dG+2dc$ multiply-accumulates (MACs), and each selected group adds $C_T=2dT$. For a nominal width $w=c+kT$, the allocation uses a per-token budget $B=C_0+kC_T$, equal to the fixed top-$k$ cost. A layer begins a sequence with balance $r_0=0$. At token $t$, it deposits $B-C_0$, accepts the highest currently positive scores up to the funded count, and deducts $C_T$ for each accepted group. If $a_t$ groups are accepted, then
+\begin{equation}
+ r_t=r_{t-1}+(B-C_0)-a_tC_T\geq 0
+ \quad\Longrightarrow\quad
+ tC_0+C_T\sum_{j=1}^{t}a_j\leq tB.
+ \label{eq:budget}
+\end{equation}
+The inequality holds at each prefix by construction. Unspent credit can be carried forward, so individual tokens can exceed $B$. The bound is a guarantee on the counted arithmetic, with no corresponding guarantee on latency.
+
+A batched reference computes the same selection using prefix operations. Let $S_t$ be the cumulative number of positive requests and $L_t=\lfloor t(B-C_0)/C_T\rfloor$ the cumulative capacity. Cumulative rejections follow $D_t=\max(D_{t-1},S_t-L_t)$ with $D_0=0$. Each token retains its highest-scoring positive groups after subtracting $D_t-D_{t-1}$ requests. This recurrence follows because past rejections are irreversible and the minimum additional rejection is the excess over current capacity. The native implementation uses \eqref{eq:budget} directly.
+
+\clearpage
+\subsection{Conversion and controls}
+
+Select the core by teacher activation energy times the squared norm of the corresponding output column. Cluster the remaining units by teacher response similarity into equal-size groups. Initialize the grouped weights from the teacher, and initialize affine routing by ridge regression on sketched group-output energy. Both routed methods refine weights with local FFN output distillation and the same score targets. Fixed top-$k$ uses a straight-through routing gradient and leaves selected ReLUs unclipped. The cap uses a soft activity penalty during refinement. After fitting, choose the cap's threshold by validation FFN error under the causal allocator.
+
+For each routed method, regress the teacher's residual $y^\star-y_{\mathrm{routed}}$ on standardized activations of the existing core. Write the fitted correction in original coordinates as $A h_{\mathrm{core}}+a$. Adding $A$ to the core output columns and $a$ to the output bias implements this correction with the existing products. Use validation error to select the ridge penalty or the no-update option.
+
+The packed hybrid has $w-r$ ReLU units and $r$ linear units. For the affine suffix, a reduced-rank fit approximates the output residual alongside the retained nonlinear features. The packed input projection computes both sets of features, then ReLU is applied to its nonlinear prefix before a common output projection. The refit dense control uses $r=0$. Both packed controls use teacher-prior initialization for retained output columns, local refinement, and validation-selected output refits. They each use $2dw$ leading MACs per token, with no router projection.
+
+\section{Experimental protocol}
+
+\textbf{Model and data.} We use the 331,196,416-parameter OPT-350M checkpoint at revision \href{https://huggingface.co/facebook/opt-350m/tree/08ab08cc4b72ff5593870b5d527cf4230323703c}{\texttt{08ab08c}}. The decoder has 24 blocks with $d=1{,}024$ and original FFN width 4,096. The conversions replace FFNs at indices 1, 3, \ldots, 23. Each routed FFN has a core of 1,024 and 24 groups of 128 units. All fits use 32 WikiText-2 calibration contexts and 16 validation contexts \cite{wiki}. Held-out scoring uses 64 WikiText-2 contexts and 40 Tiny Shakespeare contexts \cite{shakespeare}, each with 128 next-token targets under the OPT tokenizer. This yields 8,192 and 5,120 targets. Within each corpus, the held-out source spans are disjoint from one another and from the corresponding spans of the earlier four-layer evaluation. Shakespeare is used for test scoring only.
+
+\textbf{Width selection and metrics.} Each family fits widths $\{2048,2560,3072,3584\}$, giving fixed $k\in\{8,12,16,20\}$ in the routed methods. The primary selection takes the lowest mean validation MAC count among the candidates with validation perplexity within 5\% of the teacher. All four families have an eligible candidate. Test perplexity is $\exp(\overline{\nll})$ over the scored tokens. We report paired mean test NLL differences with 95\% percentile intervals from 10,000 context bootstrap draws for one conversion seed. FFN MACs are per token, summed across the 12 targeted layers. They include the router product and exclude elementwise work, dispatch, attention, and vocabulary projection.
+
+\textbf{Deployment test.} We measure batch-one, FP32, teacher-forced cached decode on one Apple M5 CPU with one PyTorch thread and one Accelerate thread. For each of eight WikiText-2 examples at each prefix length (64 and 124 tokens), the timer measures four consecutive decode steps. Five rounds interleave models with randomized case and model order. A second process reruns the same cases with a different order seed. The measured scope includes the full model, cache updates, routing, and the online credit update. Prefill, cache restoration, and sampling are outside the interval. Both routers share the same native kernel, merging adjacent retained tiles into consecutive runs. Dense and hybrid paths use the same Accelerate library for two packed products.
+
+\clearpage
+\section{Results}
+
+\subsection{Primary selection under the 5\% validation margin}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & & Val. & \multicolumn{2}{c}{WikiText-2} & \multicolumn{2}{c}{Shakespeare}\\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Model & Width & PPL & PPL & MACs (M) & PPL & MACs (M)\\
+\midrule
+Teacher & 4,096 & 48.963 & 55.439 & 100.663 & 56.496 & 100.663\\
+Capped routing & 2,560 & 50.948 & 59.267 & 61.150 & 63.200 & 62.793\\
+Fixed top-$k$ & 3,072 & 51.105 & 58.262 & 75.792 & 60.638 & 75.792\\
+Packed hybrid & 3,584 & 50.635 & 57.052 & 88.080 & 61.310 & 88.080\\
+Refit dense & 3,584 & 50.298 & 56.869 & 88.080 & 61.167 & 88.080\\
+\bottomrule
+\end{tabular}
+\caption{Primary selection. Each compressed family uses its least expensive candidate within 5\% of teacher validation perplexity. Leading FFN MACs per token are reported in millions across the 12 targeted FFNs.}
+\label{tab:primary}
+\end{table}
+
+The primary capped model uses the smallest nominal width among the selected families (Table~\ref{tab:primary}). Its test perplexity is 6.91\% above the teacher on WikiText-2 and 11.87\% above it on Shakespeare, exceeding the 5\% target on both corpora. All three selected controls have lower test perplexity. The cap's lower arithmetic at this operating point comes with higher held-out loss.
+
+\subsection{Common-width comparison}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{WikiText-2} & \multicolumn{2}{c}{Shakespeare}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model at width 2,560 & PPL & MACs (M) & PPL & MACs (M)\\
+\midrule
+Capped routing & 59.267 & 61.150 & 63.200 & 62.793\\
+Fixed top-$k$ & 60.379 & 63.209 & 64.579 & 63.209\\
+Packed hybrid & 63.993 & 62.915 & 75.905 & 62.915\\
+Refit dense & 63.700 & 62.915 & 75.506 & 62.915\\
+\bottomrule
+\end{tabular}
+\caption{Held-out perplexity at a common nominal width. The two routers share the same prefix ceiling. Packed controls omit the router projection.}
+\label{tab:common}
+\end{table}
+
+At width 2,560, the cap achieves lower perplexity than the other three compressed models at slightly lower realized arithmetic on both corpora (Table~\ref{tab:common}). Relative to fixed top-$k$, perplexity falls by 1.84\% on WikiText-2 and 2.13\% on Shakespeare. The paired cap-minus-top-$k$ NLL differences are $-0.0186$ nats/token (95\% interval $[-0.0276,-0.0095]$) and $-0.0216$ ($[-0.0344,-0.0088]$), respectively. Against the hybrid they are $-0.0767$ ($[-0.0913,-0.0617]$) and $-0.1832$ ($[-0.2119,-0.1557]$). The timing runs use the validation-selected hybrid and top-$k$ and do not include their width-2,560 variants.
+
+\clearpage
+\subsection{Tighter validation sensitivity}
+
+After observing the primary WikiText-2 quality miss, we repeated selection with a 4\% validation margin using the saved width grid. It selects the cap at width 3,072 and the other three families at 3,584. The wider cap reaches test perplexities of 57.385 and 60.467, or 3.51\% and 7.03\% above the teacher. The corresponding hybrid values are 57.052 and 61.310, with cap-minus-hybrid NLL differences of $+0.0058$ ($[-0.0038,0.0155]$) and $-0.0138$ ($[-0.0334,0.0057]$). These are nearby observed perplexities. The WikiText-2 interval upper bound exceeds $\log(1.01)$, so the sensitivity comparison does not establish a 1\% noninferiority margin. The wider fixed top-$k$ scores 56.469 and 58.063, better than the wider cap on both test sets.
+
+At the same width of 3,072, the cap's perplexity is 1.51\% lower than top-$k$ on WikiText-2 and 0.28\% lower on Shakespeare. The Shakespeare paired NLL interval includes zero. Figure~\ref{fig:quality} shows the observed quality--arithmetic points from the common-width, primary, and sensitivity comparisons.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{quality_compute.pdf}
+\caption{Held-out next-token perplexity versus leading MACs per token summed over the 12 targeted FFNs. Every marker represents a scored checkpoint. Numbers beside capped points give nominal widths. Dashed rules indicate 5\% above teacher perplexity on each holdout.}
+\label{fig:quality}
+\end{figure}
+
+\subsection{Whole-model cached decode}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Session 1} & \multicolumn{2}{c}{Session 2}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model and width & Prefix 64 & Prefix 124 & Prefix 64 & Prefix 124\\
+\midrule
+Teacher 4,096 & 25.96 / 28.08 & 26.80 / 31.51 & 25.98 / 27.24 & 26.68 / 28.52\\
+Capped 2,560 & 23.40 / 30.48 & 24.11 / 30.68 & 23.45 / 25.06 & 23.97 / 27.30\\
+Fixed top-$k$ 3,072 & 24.13 / 26.33 & 25.33 / 33.30 & 24.30 / 25.99 & 25.08 / 28.72\\
+Packed hybrid 3,584 & 25.01 / 27.37 & 26.05 / 32.87 & 25.17 / 27.61 & 25.90 / 29.20\\
+Refit dense 3,584 & 25.10 / 27.70 & 26.00 / 32.33 & 25.23 / 26.42 & 25.75 / 28.43\\
+Capped 3,072 & 24.18 / 26.41 & 24.83 / 28.88 & 24.30 / 26.03 & 24.79 / 26.87\\
+Fixed top-$k$ 3,584 & 24.89 / 27.91 & 26.06 / 29.76 & 25.08 / 26.54 & 25.91 / 27.45\\
+\bottomrule
+\end{tabular}
+\caption{Median / p95 full-model milliseconds per cached decode step. Each cell summarizes 160 observations. Prefix columns indicate the number of cached tokens before the first timed step.}
+\label{tab:latency}
+\end{table}
+
+\clearpage
+All 896 native-versus-reference argmax checks and all 3,072 per-layer online credit checks agree across the two sessions. The largest absolute logit discrepancy is $2.42\times10^{-4}$. The checks compare execution paths for the same fitted model, including its budgeted decisions.
+
+The primary cap reduces median latency by 3.1--4.8\% relative to the selected fixed top-$k$ and by 6.5--7.5\% relative to the selected hybrid. It has higher test perplexity than both. Its p95 also exceeds both in the first session at the 64-token prefix.
+
+The width-3,072 cap reduces median latency by 3.3--4.7\% against the width-3,584 hybrid across the four conditions in Table~\ref{tab:latency}. Its median-ratio intervals are below one in every condition (Table~\ref{tab:ratios}). Its leading FFN MACs are 16.4\% lower on WikiText-2 and 14.5\% lower on Shakespeare. Compared with same-width top-$k$, its medians are within 0.2\% at 64 prefix tokens and 1.1--2.0\% lower at 124 tokens. The timing interval includes a tie in three of those four comparisons. Relative to width-3,584 top-$k$, the cap reduces median latency by 2.8--4.7\% and has higher test perplexity on both corpora.
+
+\section{Discussion and limitations}
+
+The common-width comparison supports a quality benefit for the complete capped conversion, including its routing and fitting rules. The output refit and grouped initialization are shared with top-$k$. The two routers use different training gradients and allocation rules, so the study does not isolate the effect of activation clipping alone. The validation-width selection is sensitive to the distribution of held-out contexts. Choosing a cap close to the teacher on WikiText-2 validation did not keep both test suites within the teacher margin.
+
+The wider cap and the hybrid illustrate a deployment benefit at nearby observed perplexities. The same-width top-$k$ comparison leaves a narrower and less consistent latency difference. Both routed methods keep the full FFN banks resident. Their arithmetic savings do not imply lower parameter storage. The model, conversion seed, corpora, CPU, precision, batch size, and cache lengths bound the empirical scope. The timing reruns assess order and repeat variability on the same examples and hardware. Additional conversion seeds, independently reproduced measurements, broader capability tests, and accelerator results remain open.
+
+\section{Conclusion}
+
+Capped routing preserves more held-out next-token quality than fixed top-$k$ or the hybrid under the tested tight FFN budget. A wider configuration yields a repeatable median decode improvement over the hybrid in this CPU harness. The Shakespeare teacher-quality gap and the same-width top-$k$ timings prevent a joint near-teacher speed claim. These comparisons identify where the capped method improves the measured trade-off and where the competitive baselines retain an advantage.
+
+\appendix
+\section{Fitting and reproducibility details}
+
+The conversion uses seed 883, local minibatches of 96, at most 48 AdamW steps per layer, and validation checkpoint selection. The FFN parameters use learning rate $4\times10^{-4}$, and the router uses $2\times10^{-4}$. The routing-energy sketch has dimension 24 and the activation cap uses $\gamma=64$. Under the prefix rule, the cap threshold is chosen by local validation error from quantiles targeting 0.90, 1.00, 1.10, and 1.25 times the fixed tile count, with demand capped below $G$. Core residual refits consider ridge values $\{0.01,0.05,0.25\}$ and no update. The hybrid selects rank 64 or 128 by validation layer error. The packed controls consider output-refit penalties 0.025 and 0.1 and the no-update option.
+
+\clearpage
+The experiment README records the commands for \texttt{experiment.py}, \texttt{compare\_width.py}, and \texttt{latency.py}. The \texttt{run} directory records the validation grid, checkpoint and data fingerprints, losses by context, and raw timing and parity logs. The environment uses PyTorch 2.15.0 and Transformers 5.24.0.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Session 1, prefix} & \multicolumn{2}{c}{Session 2, prefix}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Cap width 3,072 versus & 64 & 124 & 64 & 124\\
+\midrule
+Hybrid width 3,584 & 0.967 & 0.953 & 0.965 & 0.957\\
+95\% interval & [0.959, 0.975] & [0.938, 0.964] & [0.956, 0.971] & [0.939, 0.970]\\
+\addlinespace
+Top-$k$ width 3,072 & 1.002 & 0.980 & 1.000 & 0.989\\
+95\% interval & [0.996, 1.011] & [0.970, 0.988] & [0.990, 1.006] & [0.963, 1.002]\\
+\bottomrule
+\end{tabular}
+\caption{Ratios of median latency, capped divided by control. The paired bootstrap resamples cases while keeping all their rounds and decode steps. Intervals quantify context sampling under the recorded runs.}
+\label{tab:ratios}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Nominal width & Capped & Fixed top-$k$ & Packed hybrid & Refit dense\\
+\midrule
+2,048 & 54.740 & 57.070 & 61.125 & 61.211\\
+2,560 & 50.948 & 53.104 & 56.369 & 55.568\\
+3,072 & 49.935 & 51.105 & 52.324 & 52.153\\
+3,584 & 49.280 & 49.506 & 50.635 & 50.298\\
+\bottomrule
+\end{tabular}
+\caption{Full WikiText-2 validation perplexity grid. Teacher perplexity is 48.963.}
+\label{tab:grid}
+\end{table}
+
+{\small
+\begin{thebibliography}{14}
+\setlength{\itemsep}{.22em}
+
+\bibitem{dejavu}
+Zichang Liu et al.
+\href{https://proceedings.mlr.press/v202/liu23am.html}{Deja Vu: Contextual Sparsity for Efficient LLMs at Inference Time}.
+ICML, 2023.
+
+\bibitem{teal}
+James Liu, Pragaash Ponnusamy, Tianle Cai, Han Guo, Yoon Kim, and Ben Athiwaratkun.
+\href{https://arxiv.org/abs/2408.14690}{Training-Free Activation Sparsity in Large Language Models}.
+ICLR, 2025.
+
+\bibitem{opt}
+Susan Zhang et al.
+\href{https://arxiv.org/abs/2205.01068}{OPT: Open Pre-trained Transformer Language Models}.
+arXiv:2205.01068, 2022.
+
+\bibitem{cmoe}
+Zehua Pei et al.
+\href{https://aclanthology.org/2026.acl-long.218/}{Analytical FFN-to-MoE Restructuring via Activation Pattern Analysis}.
+ACL, 2026.
+
+\bibitem{lte}
+Haizhong Zheng et al.
+\href{https://proceedings.neurips.cc/paper_files/paper/2024/hash/b8f10193cab43d45df9bb810637333fd-Abstract-Conference.html}{Learn To be Efficient: Build Structured Sparsity in Large Language Models}.
+NeurIPS, 2024.
+
+\bibitem{remoe}
+Ziteng Wang, Jun Zhu, and Jianfei Chen.
+\href{https://arxiv.org/abs/2412.14711}{ReMoE: Fully Differentiable Mixture-of-Experts with ReLU Routing}.
+ICLR, 2025.
+
+\bibitem{lopa}
+Maria Lomeli et al.
+\href{https://arxiv.org/abs/2609.31975}{Model Casting and Low-Parameter Gating: Towards More Sparsely Activated FFNs}.
+arXiv:2609.31975, 2026.
+
+\bibitem{d2d}
+Filip Szatkowski, Bartosz W\'ojcik, Miko{\l}aj Pi\'orczy\'nski, and Simone Scardapane.
+\href{https://arxiv.org/abs/2310.04361}{Exploiting Activation Sparsity with Dense to Dynamic-k Mixture-of-Experts Conversion}.
+arXiv:2310.04361, 2023.
+
+\bibitem{mod}
+David Raposo et al.
+\href{https://arxiv.org/abs/2404.02258}{Mixture-of-Depths: Dynamically allocating compute in transformer-based language models}.
+arXiv:2404.02258, 2024.
+
+\bibitem{seqtopk}
+Tiansheng Wen et al.
+\href{https://arxiv.org/abs/2511.06494}{Route Experts by Sequence, not by Token}.
+arXiv:2511.06494, 2025.
+
+\bibitem{liar}
+Pingjie Wang et al.
+\href{https://arxiv.org/abs/2407.13331}{Reconstruct the Pruned Model without Any Retraining}.
+arXiv:2407.13331, 2024.
+
+\bibitem{mpc}
+Jerry Chee, Megan Renz, Anil Damle, and Christopher De Sa.
+\href{https://arxiv.org/abs/2108.00065}{Model Preserving Compression for Neural Networks}.
+NeurIPS, 2022.
+
+\bibitem{wiki}
+Stephen Merity, Caiming Xiong, James Bradbury, and Richard Socher.
+\href{https://arxiv.org/abs/1609.07843}{Pointer Sentinel Mixture Models}.
+ICLR, 2017.
+
+\bibitem{shakespeare}
+Andrej Karpathy.
+\href{https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare}{Tiny Shakespeare corpus}.
+\texttt{char-rnn} dataset.
+
+\end{thebibliography}
+}
+
+\end{document}

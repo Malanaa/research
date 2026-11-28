@@ -1,0 +1,37 @@
+\section{Completed timing and correctness records}
+The final benchmark contains \E{holdN} requests in \E{holdClusters} topic clusters and
+\E{holdRows} paired request--method records. Full sequence parity holds throughout those
+rows. The development grid contains \E{pilotRows} records. The registered CPU stages used
+\E{instrumentHours} device hours. This excludes idle waiting between process launches.
+\begin{table}[H]\centering\small
+\input{heldout_table.tex}
+\caption{Frozen complete-generation results. Ratios compare aggregate throughput with the development-selected direct baseline.}
+\end{table}
+\begin{table}[H]\centering\small
+\input{heldout_latency.tex}
+\caption{Frozen response latencies in milliseconds and total committed tokens. These are offline request statistics. TTFT marks the first native committed cycle or the stock streamer callback.}
+\end{table}
+\subsection{Allocated storage and setup}
+At a 256-token canonical prefix, the fork and the independent copy hold \E{forkMiB}
+and \E{cloneMiB} MiB of unique KV storages. After four appended tokens, the forked
+pair holds \E{afterMiB} MiB, matching the independently copied pair.
+
+The process peak is \E{holdRSS} GiB on frozen sparse-route records and includes
+the packed banks and other allocations. Teacher weights occupy \E{targetGiB} GiB
+and the shared compact bank occupies \E{bankMiB} MiB. In this run load, calibration,
+and static route packing take \E{setupLoad}, \E{setupCalibration}, and
+\E{setupPacking} seconds, respectively.
+\clearpage
+\subsection{Exploratory controller, layout, and credit}
+\begin{table}[H]\centering\small
+\input{mechanisms_table.tex}
+\caption{Exploratory development mechanism replays. The fitting split excludes these request identifiers.}
+\end{table}
+\begin{table}[H]\centering\small
+\input{credit_table.tex}
+\caption{Matched expiration ablation. Both policies can fund a one-token speculative block after emitting a single token.}
+\end{table}
+The carry-to-expiration throughput ratio is \E{creditRatio} with paired interval
+[\E{creditLo}, \E{creditHi}]. Carry and expiration charge \E{creditCarryWork}M and
+\E{creditNoCarryWork}M FFN MACs per emitted token, respectively. There are
+\E{creditCarryFallback} and \E{creditNoCarryFallback} horizon-zero decisions.
