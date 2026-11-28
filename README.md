@@ -1,6 +1,3 @@
-# Research by Malanaa
-
-Research papers and technical reports by Syed Imam on neural scaling and efficient inference.
 
 ## Contextual neural scaling
 
