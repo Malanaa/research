@@ -30,4 +30,10 @@
 | --- | --- | --- |
 | Can a Neural Classifier Make Factoring Faster? Divisor Ranking, Search Budgets and Sieve Filters | Tests neural classifiers for divisor ranking, search-budget selection, and quadratic-sieve filtering against arithmetic baselines. | [PDF](papers/can-a-neural-classifier-make-factoring-faster-divisor-ranking-search-budgets-and-sieve-filters/can-a-neural-classifier-make-factoring-faster-divisor-ranking-search-budgets-and-sieve-filters.pdf) |
 
+## Communication in split inference
+
+| Work | Focus | Files |
+| --- | --- | --- |
+| When Rounding Adds a Communication Dimension | Shows how sum-preserving rounding lets an affine decoder reconstruct all ten class scores from nine transmitted values in the tested digits classifiers. | [PDF](papers/when-rounding-adds-a-communication-dimension/when-rounding-adds-a-communication-dimension.pdf) |
+
 To rebuild a typeset paper, run `latexmk -pdf main.tex` inside its `source` folder. For the systems report, run `latexmk -pdf systems.tex`.
