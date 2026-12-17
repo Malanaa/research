@@ -6,6 +6,12 @@
 | A Simple Contextual Correction to Neural Scaling | Defines a contextual correction to an affine layer and proposes a test of when it helps. | [PDF](papers/a-simple-contextual-correction-to-neural-scaling/a-simple-contextual-correction-to-neural-scaling.pdf) · [LaTeX](papers/a-simple-contextual-correction-to-neural-scaling/source) · [Edition note](papers/a-simple-contextual-correction-to-neural-scaling/README.md) |
 | Contextual neural scaling benchmark | Tests the proposed correction against affine, context, product, and gated baselines on six synthetic tasks. | [Report](reports/contextual-neural-scaling-benchmark/contextual-neural-scaling-benchmark.md) |
 
+## Neural activation functions
+
+| Work | Focus | Files |
+| --- | --- | --- |
+| Poker Hands as Neural Activation Functions | Characterizes the curves obtainable from ordered poker scores and tests their sensitivity to normalization on digits and Wine. | [PDF](papers/poker-hands-as-neural-activation-functions/poker-hands-as-neural-activation-functions.pdf) · [Source and reproducibility](papers/poker-hands-as-neural-activation-functions/README.md) · [Python](papers/poker-hands-as-neural-activation-functions/activation.py) |
+
 ## Group skipping and feed-forward routing
 
 | Work | Focus | Files |
