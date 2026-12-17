@@ -36,4 +36,10 @@
 | --- | --- | --- |
 | When Rounding Adds a Communication Dimension | Shows how sum-preserving rounding lets an affine decoder reconstruct all ten class scores from nine transmitted values in the tested digits classifiers. | [PDF](papers/when-rounding-adds-a-communication-dimension/when-rounding-adds-a-communication-dimension.pdf) |
 
+## Skeletal biology
+
+| Work | Focus | Files |
+| --- | --- | --- |
+| Can adult articular cartilage support longitudinal bone growth after epiphyseal fusion? | Hypothesis preprint modeling why cartilage thickness alone cannot establish adult bone lengthening. | [PDF](papers/adult-articular-cartilage-and-longitudinal-bone-growth/adult-articular-cartilage-and-longitudinal-bone-growth.pdf) · [Study note](papers/adult-articular-cartilage-and-longitudinal-bone-growth/README.md) · [Code](papers/adult-articular-cartilage-and-longitudinal-bone-growth/source/figures.py) |
+
 To rebuild a typeset paper, run `latexmk -pdf main.tex` inside its `source` folder. For the systems report, run `latexmk -pdf systems.tex`.
